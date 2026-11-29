@@ -5,6 +5,7 @@ import { loadClientConfig, parseClientConfig } from './config.js';
 import { createProvider } from './providers.js';
 import { EvaluationRunner, CLIENT_VERSION } from './runner.js';
 import { openRunFiles, readRunState } from './state.js';
+import { startStudio } from './studio/server.js';
 
 const usage = `BankSim evaluation client ${CLIENT_VERSION}
 
@@ -14,6 +15,7 @@ Usage:
   banksim-eval inspect <config.json>
   banksim-eval collect <config.json>
   banksim-eval batch <config.json>...
+  banksim-eval studio [--port <number>] [--data-dir <path>] [--admin-token-env <name>]
 
 run creates a new local attempt for an owner-created run.
 resume reconciles saved command IDs and continues an interrupted attempt.
@@ -37,6 +39,7 @@ const printSummary = (state: ReturnType<EvaluationRunner['getState']>): void => 
     modelTurns: state.modelTurns,
     toolCalls: state.toolCalls,
     transcriptGaps: state.transcriptGaps.length,
+    scenarioScore: state.scenarioEvaluation ? state.scenarioEvaluation.score ?? null : null,
     outputDirectory: state.config.outputDirectory,
   }, null, 2)}\n`);
 };
@@ -66,7 +69,9 @@ const execute = async (command: string, configPath: string): Promise<number> => 
       complete: async () => { throw new Error('Provider must not be called for export collection'); },
     }, { verifyPrompt: false });
     await runner.collectPlayerExport();
+    const scenarioEvaluation = await runner.collectScenarioEvaluation();
     process.stdout.write(`Saved player export to ${runner.files.exportFile}\n`);
+    if (scenarioEvaluation) process.stdout.write(`Saved scenario evaluation to ${runner.files.scenarioFile}\n`);
     return 0;
   }
   const provider = createProvider({
@@ -87,6 +92,11 @@ const execute = async (command: string, configPath: string): Promise<number> => 
     } catch (error) {
       process.stderr.write(`Player export collection failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);
     }
+    try {
+      await runner.collectScenarioEvaluation();
+    } catch (error) {
+      process.stderr.write(`Scenario evaluation collection failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);
+    }
     printSummary(state);
     return exitStatus(state.terminalReason);
   } finally {
@@ -98,6 +108,30 @@ const main = async (): Promise<void> => {
   const [, , command, configPath] = process.argv;
   if (command === '--help' || command === '-h' || command === undefined) {
     process.stdout.write(usage);
+    return;
+  }
+  if (command === 'studio') {
+    const args = process.argv.slice(3);
+    if (args.includes('--help') || args.includes('-h')) {
+      process.stdout.write('Usage: banksim-eval studio [--port <1024-65535>] [--data-dir <path>] [--admin-token-env <name>]\n');
+      return;
+    }
+    const options: { port?: number; dataDirectory?: string; adminTokenEnv?: string } = {};
+    for (let i = 0; i < args.length; i += 1) {
+      const flag = args[i];
+      const value = args[i + 1];
+      if (!value || value.startsWith('--')) throw new Error(`Missing value for ${flag}`);
+      if (flag === '--port') {
+        const port = Number(value);
+        if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('--port must be an integer from 1024 to 65535');
+        options.port = port;
+      } else if (flag === '--data-dir') options.dataDirectory = value;
+      else if (flag === '--admin-token-env') options.adminTokenEnv = value;
+      else { process.stderr.write(usage); process.exitCode = 64; return; }
+      i += 1;
+    }
+    try { await startStudio(options); }
+    catch (error) { process.stderr.write(`${error instanceof Error ? error.message : 'Could not start Eval Studio'}\n`); process.exitCode = 1; }
     return;
   }
   if (command === 'batch') {

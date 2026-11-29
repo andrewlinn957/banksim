@@ -29,6 +29,7 @@ export interface SamplingSettings {
   temperature?: number;
   topP?: number;
   seed?: number;
+  reasoningEffort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   requestTimeoutMs: number;
   maxProviderRetries: number;
 }
@@ -65,16 +66,24 @@ export interface RunLimits {
 }
 
 export interface ProviderConfig {
-  adapter: 'openai-compatible' | 'mock';
+  adapter: 'openai-compatible' | 'openai-responses' | 'mock';
   baseUrl?: string;
   apiKeyEnv?: string;
   model: string;
   temperature?: number;
   topP?: number;
   seed?: number;
+  reasoningEffort?: SamplingSettings['reasoningEffort'];
   requestTimeoutMs: number;
   maxProviderRetries: number;
 }
+
+export interface ToolDefinitionOverride {
+  enabled?: boolean;
+  description?: string;
+  parameters?: JsonObject;
+}
+export type ToolDefinitionOverrides = Record<string, ToolDefinitionOverride>;
 
 export interface ClientConfig {
   serverUrl: string;
@@ -82,6 +91,9 @@ export interface ClientConfig {
   playerTokenEnv: string;
   provider: ProviderConfig;
   promptFile: string;
+  systemInstruction?: string;
+  openingBriefingTemplate?: string;
+  toolDefinitionOverrides?: ToolDefinitionOverrides;
   limits: RunLimits;
   outputDirectory: string;
 }

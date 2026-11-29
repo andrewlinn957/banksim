@@ -45,6 +45,7 @@ export interface ClientRunState {
   clientVersion: string;
   toolContractVersion?: string;
   reportContractVersion?: string;
+  agentContractVersion?: string;
   runId: string;
   startedAt: string;
   updatedAt: string;
@@ -68,6 +69,7 @@ export interface ClientRunState {
   latestControls?: Record<string, unknown>;
   reportCatalog?: Array<{ id: string; title: string; available: boolean; queryFields?: string[]; querySchema?: JsonObject }>;
   lastOverview?: Record<string, unknown>;
+  scenarioEvaluation?: Record<string, unknown> | null;
   pendingProviderRequest?: PendingProviderRequest;
   pendingProviderResponse?: ProviderResponse;
   pendingToolTurn?: PendingToolTurn;
@@ -81,6 +83,7 @@ export interface RunFiles {
   transcriptFile: string;
   promptFile: string;
   exportFile: string;
+  scenarioFile: string;
 }
 
 const safePart = (value: string): string => {
@@ -99,6 +102,7 @@ export const openRunFiles = (outputRoot: string, runId: string, allowExisting: b
     transcriptFile: join(directory, 'transcript.jsonl'),
     promptFile: join(directory, 'prompt.txt'),
     exportFile: join(directory, 'player-export.json'),
+    scenarioFile: join(directory, 'scenario-evaluation.json'),
   };
 };
 
@@ -136,6 +140,7 @@ export const saveRunState = (files: RunFiles, state: ClientRunState): void => {
     startedAt: state.startedAt,
     endedAt: state.endedAt ?? null,
     outcome: state.outcome ?? null,
+    scenarioEvaluation: state.scenarioEvaluation ?? null,
   };
   writeFileSync(join(files.directory, 'client-run.json'), `${JSON.stringify(summary, null, 2)}\n`, { mode: 0o600 });
 };

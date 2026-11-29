@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import type { ClientConfig, LoadedConfig, ProviderConfig, RunLimits } from './types.js';
+import { DEFAULT_OPENING_BRIEFING_TEMPLATE } from './protocol.js';
+import { parseToolDefinitionOverrides } from './tools.js';
 
 const DEFAULT_LIMITS: RunLimits = { maxModelTurns: 1000, maxToolCalls: 5000, maxNoProgressTurns: 12 };
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -27,8 +29,8 @@ const validateHttpUrl = (value: string, field: string): string => {
   if (url.username || url.password || url.search || url.hash) throw new Error(`${field} must not contain credentials, query parameters or a fragment; use environment variables for secrets`);
   return url.toString().replace(/\/$/, '');
 };
-const validateSampling = (provider: Record<string, unknown>): Pick<ProviderConfig, 'temperature' | 'topP' | 'seed'> => {
-  const sampling: Pick<ProviderConfig, 'temperature' | 'topP' | 'seed'> = {};
+const validateSampling = (provider: Record<string, unknown>): Pick<ProviderConfig, 'temperature' | 'topP' | 'seed' | 'reasoningEffort'> => {
+  const sampling: Pick<ProviderConfig, 'temperature' | 'topP' | 'seed' | 'reasoningEffort'> = {};
   if (provider.temperature !== undefined) {
     if (typeof provider.temperature !== 'number' || !Number.isFinite(provider.temperature) || provider.temperature < 0 || provider.temperature > 2) throw new Error('provider.temperature must be from 0 to 2');
     sampling.temperature = provider.temperature;
@@ -38,6 +40,11 @@ const validateSampling = (provider: Record<string, unknown>): Pick<ProviderConfi
     sampling.topP = provider.topP;
   }
   if (provider.seed !== undefined) sampling.seed = requireInteger(provider.seed, 'provider.seed', 0, Number.MAX_SAFE_INTEGER);
+  if (provider.reasoningEffort !== undefined) {
+    const values = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+    if (typeof provider.reasoningEffort !== 'string' || !values.includes(provider.reasoningEffort as typeof values[number])) throw new Error('provider.reasoningEffort must be none, minimal, low, medium, high, xhigh or max');
+    sampling.reasoningEffort = provider.reasoningEffort as typeof values[number];
+  }
   return sampling;
 };
 
@@ -47,7 +54,7 @@ export const parseClientConfig = (value: unknown): ClientConfig => {
   const providerRaw = raw.provider as Record<string, unknown> | undefined;
   if (!providerRaw || typeof providerRaw !== 'object' || Array.isArray(providerRaw)) throw new Error('Config field provider must be an object');
   const adapter = providerRaw.adapter;
-  if (adapter !== 'openai-compatible' && adapter !== 'mock') throw new Error('provider.adapter must be openai-compatible or mock');
+  if (adapter !== 'openai-compatible' && adapter !== 'openai-responses' && adapter !== 'mock') throw new Error('provider.adapter must be openai-compatible, openai-responses or mock');
   const model = requireText(providerRaw.model, 'provider.model');
   const timeout = requireInteger(providerRaw.requestTimeoutMs, 'provider.requestTimeoutMs', 1000, 600_000, DEFAULT_TIMEOUT_MS);
   const retries = requireInteger(providerRaw.maxProviderRetries, 'provider.maxProviderRetries', 0, 10, DEFAULT_PROVIDER_RETRIES);
@@ -58,7 +65,7 @@ export const parseClientConfig = (value: unknown): ClientConfig => {
     maxProviderRetries: retries,
     ...validateSampling(providerRaw),
   };
-  if (adapter === 'openai-compatible') {
+  if (adapter === 'openai-compatible' || adapter === 'openai-responses') {
     provider.baseUrl = validateHttpUrl(requireText(providerRaw.baseUrl, 'provider.baseUrl'), 'provider.baseUrl');
     if (providerRaw.apiKeyEnv !== undefined) provider.apiKeyEnv = requireText(providerRaw.apiKeyEnv, 'provider.apiKeyEnv');
   }
@@ -69,11 +76,18 @@ export const parseClientConfig = (value: unknown): ClientConfig => {
     maxToolCalls: requireInteger(limitsRaw.maxToolCalls, 'limits.maxToolCalls', 1, 5_000_000, DEFAULT_LIMITS.maxToolCalls),
     maxNoProgressTurns: requireInteger(limitsRaw.maxNoProgressTurns, 'limits.maxNoProgressTurns', 1, 1000, DEFAULT_LIMITS.maxNoProgressTurns),
   };
+  const systemInstruction = raw.systemInstruction;
+  if (systemInstruction !== undefined && (typeof systemInstruction !== 'string' || systemInstruction.length > 100_000)) throw new Error('Config field systemInstruction must be text no longer than 100000 characters');
+  const openingBriefingTemplate = raw.openingBriefingTemplate;
+  if (openingBriefingTemplate !== undefined && (typeof openingBriefingTemplate !== 'string' || openingBriefingTemplate.length > 50_000)) throw new Error('Config field openingBriefingTemplate must be text no longer than 50000 characters');
   return {
     serverUrl: validateHttpUrl(requireText(raw.serverUrl, 'serverUrl'), 'serverUrl'),
     runId: requireText(raw.runId, 'runId'),
     playerTokenEnv: requireText(raw.playerTokenEnv, 'playerTokenEnv'),
     provider,
+    ...(systemInstruction !== undefined ? { systemInstruction } : {}),
+    ...(openingBriefingTemplate !== undefined ? { openingBriefingTemplate } : { openingBriefingTemplate: DEFAULT_OPENING_BRIEFING_TEMPLATE }),
+    toolDefinitionOverrides: parseToolDefinitionOverrides(raw.toolDefinitionOverrides),
     promptFile: requireText(raw.promptFile, 'promptFile'),
     limits,
     outputDirectory: requireText(raw.outputDirectory, 'outputDirectory'),
@@ -90,7 +104,7 @@ export const loadClientConfig = (path: string, env: NodeJS.ProcessEnv = process.
   const playerToken = env[config.playerTokenEnv];
   if (!playerToken) throw new Error(`Player token environment variable ${config.playerTokenEnv} is not set`);
   let modelApiKey: string | undefined;
-  if (config.provider.adapter === 'openai-compatible' && config.provider.apiKeyEnv) {
+  if (config.provider.adapter !== 'mock' && config.provider.apiKeyEnv) {
     modelApiKey = env[config.provider.apiKeyEnv];
     if (!modelApiKey && options.requireModelApiKey !== false) throw new Error(`Model API key environment variable ${config.provider.apiKeyEnv} is not set`);
   }
@@ -122,6 +136,7 @@ export const publicConfigSnapshot = (config: ClientConfig) => ({
     ...(config.provider.temperature !== undefined ? { temperature: config.provider.temperature } : {}),
     ...(config.provider.topP !== undefined ? { topP: config.provider.topP } : {}),
     ...(config.provider.seed !== undefined ? { seed: config.provider.seed } : {}),
+    ...(config.provider.reasoningEffort !== undefined ? { reasoningEffort: config.provider.reasoningEffort } : {}),
     requestTimeoutMs: config.provider.requestTimeoutMs,
     maxProviderRetries: config.provider.maxProviderRetries,
   },

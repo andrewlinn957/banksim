@@ -3,8 +3,8 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LoadedConfig, ChatMessage, FunctionToolDefinition, JsonObject, ModelProvider, ProviderRequest, ProviderResponse, ToolCall } from './types.js';
 import { BankSimApiClient, ApiTransportError, type HttpResult } from './api.js';
-import { buildPlayerTools } from './tools.js';
-import { PLAYER_PROTOCOL_INSTRUCTIONS, SYSTEM_INSTRUCTION_VERSION } from './protocol.js';
+import { applyPlayerToolDefinitionOverrides, buildPlayerTools } from './tools.js';
+import { DEFAULT_OPENING_BRIEFING_TEMPLATE, PLAYER_PROTOCOL_INSTRUCTIONS, SYSTEM_INSTRUCTION_VERSION } from './protocol.js';
 import { publicConfigSnapshot } from './config.js';
 import {
   appendTranscript,
@@ -22,7 +22,7 @@ import {
   type RunFiles,
 } from './state.js';
 
-export const CLIENT_VERSION = '0.1.0';
+export const CLIENT_VERSION = '0.2.0';
 const CONTEXT_GAP_NOTICE_VERSION = 'resume-gap-note-v1';
 const PROVIDER_GAP_NOTICE_VERSION = 'provider-gap-v1';
 
@@ -43,6 +43,36 @@ interface BootstrapData {
 
 const safeContents = (value: unknown): string => {
   try { return JSON.stringify(value); } catch { return '[unserializable tool result]'; }
+};
+
+const presentationKeys = new Set(['ariaLabel', 'guiLocation', 'axisLabels', 'currentWidth', 'targetLeft', 'points', 'svg', 'chartPath']);
+const compactValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    const values = value.slice(0, 6).map(compactValue);
+    return value.length > 6 ? { items_returned: values, items_total: value.length, items_omitted: value.length - values.length, detail_available: true } : values;
+  }
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !presentationKeys.has(key)).map(([key, item]) => [key, compactValue(item)]));
+};
+
+const compactControls = (value: RecordValue): RecordValue => {
+  const controls = Array.isArray(value.controls) ? value.controls.map((raw) => {
+    const item = asRecord(raw);
+    return Object.fromEntries(Object.entries(item).filter(([key]) => !['guiLocation', 'inputFields', 'sliderStep', 'exactInputAllowsIntermediateValues', 'persistent'].includes(key)));
+  }) : [];
+  return { ...value, controls };
+};
+
+const prepareMessagesForProvider = (messages: ChatMessage[]): ChatMessage[] => {
+  let seenToolResults = 0;
+  const keep = new Set<number>();
+  for (let index = messages.length - 1; index >= 0 && seenToolResults < 6; index -= 1) {
+    if (messages[index]?.role === 'tool') { keep.add(index); seenToolResults += 1; }
+  }
+  return messages.map((message, index) => {
+    if (message.role !== 'tool' || keep.has(index)) return structuredClone(message);
+    return { ...message, content: '[Earlier read result omitted to save context. Re-read with the matching BankSim player tool if needed.]' };
+  });
 };
 
 export class EvaluationRunner {
@@ -163,6 +193,12 @@ export class EvaluationRunner {
       }
       this.state.reportContractVersion = data.reportContractVersion;
     }
+    if (typeof data.contractVersion === 'string') {
+      if (this.state.agentContractVersion && this.state.agentContractVersion !== data.contractVersion) {
+        throw new Error(`BankSim agent data contract changed during this attempt (${this.state.agentContractVersion} to ${data.contractVersion}).`);
+      }
+      this.state.agentContractVersion = data.contractVersion;
+    }
     this.state.lastOverview = data;
   }
 
@@ -186,7 +222,7 @@ export class EvaluationRunner {
 
   private async bootstrap(): Promise<void> {
     const runId = this.loaded.config.runId;
-    const overviewResponse = await this.read('/overview');
+    const overviewResponse = await this.read('/agent/overview');
     const overview = this.requireRead(overviewResponse, 'Opening overview');
     const assignedLimits = this.validateAssignedLimits(overview);
     this.observe(overview);
@@ -195,23 +231,18 @@ export class EvaluationRunner {
     const reportResponse = await this.read('/reports');
     const reportData = this.requireRead(reportResponse, 'Report catalogue');
     const reports = Array.isArray(reportData.reports) ? reportData.reports as BootstrapData['reports'] : [];
-    let scenarioBriefing: unknown | null = null;
-    if (reports.some((report) => report.id === 'report.scenario' && report.available)) {
-      const scenarioResponse = await this.read('/reports/report.scenario');
-      if (successful(scenarioResponse)) scenarioBriefing = scenarioResponse.data;
-    }
     this.state.latestControls = controls;
     this.state.reportCatalog = reports;
-    this.currentOverview = asRecord(overview.overview);
-    this.tools = buildPlayerTools(controls as never, { reports });
+    this.currentOverview = asRecord(overview.agentOverview);
+    this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(controls as never, { reports }), this.loaded.config.toolDefinitionOverrides);
     const openingBriefing = {
       overview: this.currentOverview,
       runStatus: { status: this.state.serverStatus, simulationStep: this.state.simulationStep, monthsRemaining: this.state.monthsRemaining, ...assignedLimits },
-      scenario: scenarioBriefing,
     };
+    const briefingTemplate = this.loaded.config.openingBriefingTemplate ?? DEFAULT_OPENING_BRIEFING_TEMPLATE;
     this.state.messages = [
-      { role: 'system', content: PLAYER_PROTOCOL_INSTRUCTIONS },
-      { role: 'user', content: `Player-visible opening information returned by BankSim:\n${JSON.stringify(openingBriefing)}` },
+      { role: 'system', content: this.loaded.config.systemInstruction ?? PLAYER_PROTOCOL_INSTRUCTIONS },
+      { role: 'user', content: briefingTemplate.replaceAll('{{briefing}}', JSON.stringify(openingBriefing)) },
       { role: 'user', content: this.loaded.promptText },
     ];
     appendTranscript(this.files, 'client_run_started', {
@@ -219,6 +250,7 @@ export class EvaluationRunner {
       model: this.loaded.config.provider.model,
       toolContractVersion: this.state.toolContractVersion ?? null,
       reportContractVersion: this.state.reportContractVersion ?? null,
+      agentContractVersion: this.state.agentContractVersion ?? null,
       prompt: { text: this.loaded.promptText, bytesBase64: this.loaded.promptBytesBase64, sha256: this.loaded.promptSha256 },
       systemInstructionVersion: SYSTEM_INSTRUCTION_VERSION,
       openingBriefing,
@@ -242,6 +274,24 @@ export class EvaluationRunner {
     const data = this.requireRead(result, 'Player export');
     writeFileSync(this.files.exportFile, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
     appendTranscript(this.files, 'player_export_collected', { path: 'player-export.json', responseStatus: result.status });
+    saveRunState(this.files, this.state);
+    return data;
+  }
+
+  async collectScenarioEvaluation(): Promise<RecordValue | null> {
+    const scenarioReport = this.state.reportCatalog?.find((report) => report.id === 'report.scenario' && report.available);
+    if (!scenarioReport) return null;
+    const result = await this.read('/reports/report.scenario');
+    const envelope = this.requireRead(result, 'Scenario evaluation report');
+    if (!isRecord(envelope.data)) return null;
+    const data = envelope.data;
+    this.state.scenarioEvaluation = data;
+    writeFileSync(this.files.scenarioFile, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+    appendTranscript(this.files, 'scenario_evaluation_collected', {
+      path: 'scenario-evaluation.json', responseStatus: result.status,
+      scenarioId: asRecord(data.scenario).id ?? null,
+      score: data.score ?? null,
+    });
     saveRunState(this.files, this.state);
     return data;
   }
@@ -296,17 +346,20 @@ export class EvaluationRunner {
         const turnNumber = this.state.modelTurns + 1;
         const request: ProviderRequest = {
           model: this.loaded.config.provider.model,
-          messages: structuredClone(this.state.messages),
+          messages: prepareMessagesForProvider(this.state.messages),
           tools: structuredClone(this.tools),
           sampling: {
             ...(this.loaded.config.provider.temperature !== undefined ? { temperature: this.loaded.config.provider.temperature } : {}),
             ...(this.loaded.config.provider.topP !== undefined ? { topP: this.loaded.config.provider.topP } : {}),
             ...(this.loaded.config.provider.seed !== undefined ? { seed: this.loaded.config.provider.seed } : {}),
+            ...(this.loaded.config.provider.reasoningEffort !== undefined ? { reasoningEffort: this.loaded.config.provider.reasoningEffort } : {}),
             requestTimeoutMs: this.loaded.config.provider.requestTimeoutMs,
             maxProviderRetries: this.loaded.config.provider.maxProviderRetries,
           },
         };
         const inputHash = hashProviderInput(request);
+        const messageChars = JSON.stringify(request.messages).length;
+        const toolSchemaChars = JSON.stringify(request.tools).length;
         this.state.modelTurns += 1;
         this.state.pendingProviderRequest = { turnId, turnNumber, messages: request.messages, tools: request.tools, startedAt: now(), inputHash };
         saveRunState(this.files, this.state);
@@ -314,6 +367,7 @@ export class EvaluationRunner {
           turnId, turnNumber, adapter: this.provider.adapter, requestedModel: request.model,
           messages: request.messages, tools: request.tools,
           sampling: request.sampling, inputHash,
+          contextSize: { messageChars, toolSchemaChars, totalChars: messageChars + toolSchemaChars, note: 'Character counts are size proxies; provider usage below is authoritative token accounting.' },
         });
 
         const received = await this.callProviderWithRetries(request, turnId, turnNumber);
@@ -392,7 +446,7 @@ export class EvaluationRunner {
 
   private async refreshContextForTurn(): Promise<void> {
     const beforeRevision = this.state.revision;
-    const overviewResult = await this.read('/overview');
+    const overviewResult = await this.read('/agent/overview');
     const overview = this.requireRead(overviewResult, 'Overview refresh');
     this.validateAssignedLimits(overview);
     const observedRevision = finiteNumber(overview.revision, beforeRevision);
@@ -406,7 +460,7 @@ export class EvaluationRunner {
       });
     }
     this.observe(overview);
-    this.currentOverview = asRecord(overview.overview);
+    this.currentOverview = asRecord(overview.agentOverview);
 
     const controlsResult = await this.read('/controls');
     const controls = this.requireRead(controlsResult, 'Controls refresh');
@@ -417,7 +471,7 @@ export class EvaluationRunner {
       ? reportData.reports as BootstrapData['reports']
       : [];
     this.state.reportCatalog = reports;
-    this.tools = buildPlayerTools(controls as never, { reports });
+    this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(controls as never, { reports }), this.loaded.config.toolDefinitionOverrides);
     saveRunState(this.files, this.state);
   }
 
@@ -489,16 +543,17 @@ export class EvaluationRunner {
     const toolCallId = call.id;
     const name = call.function.name;
     switch (name) {
-      case 'get_overview': return this.executeReadTool(toolCallId, name, '/overview', undefined, (data) => {
-        this.observe(data); this.currentOverview = asRecord(data.overview);
+      case 'get_overview': return this.executeReadTool(toolCallId, name, '/agent/overview', undefined, (data) => {
+        this.observe(data); this.currentOverview = asRecord(data.agentOverview);
       });
       case 'get_controls': return this.executeReadTool(toolCallId, name, '/controls', undefined, (data) => {
-        this.state.latestControls = data; this.tools = buildPlayerTools(data as never, { reports: this.state.reportCatalog ?? [] });
+        this.state.latestControls = data; this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(data as never, { reports: this.state.reportCatalog ?? [] }), this.loaded.config.toolDefinitionOverrides);
       });
       case 'list_reports': return this.executeReadTool(toolCallId, name, '/reports', undefined, (data) => {
         const catalog = Array.isArray(data.reports) ? data.reports as Array<{ id: string; title: string; available: boolean }> : [];
-        this.state.reportCatalog = catalog; this.tools = buildPlayerTools(asRecord(this.state.latestControls) as never, { reports: catalog });
+        this.state.reportCatalog = catalog; this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(asRecord(this.state.latestControls) as never, { reports: catalog }), this.loaded.config.toolDefinitionOverrides);
       });
+      case 'list_help_topics': return this.executeReadTool(toolCallId, name, '/help-topics');
       case 'get_report': {
         const reportId = this.requireString(args.report_id, 'report_id');
         const query = args.query === undefined ? {} : asRecord(args.query);
@@ -514,9 +569,10 @@ export class EvaluationRunner {
           method: 'GET', path: `/api/v1/runs/${this.loaded.config.runId}${reportPath}`,
           responseStatus: result.status, responseBody: result.data,
         });
+        const compact = args.detail !== true;
         return this.finishReadResult(toolCallId, name, reportPath, result, (data) => {
           if (reportId === 'report.overview') this.currentOverview = asRecord(data.data);
-        });
+        }, compact);
       }
       case 'get_help': {
         const topicId = this.requireString(args.topic_id, 'topic_id');
@@ -556,11 +612,23 @@ export class EvaluationRunner {
     return this.finishReadResult(toolCallId, toolName, path, result, onData);
   }
 
-  private finishReadResult(toolCallId: string, toolName: string, path: string, result: HttpResult, onData?: (data: RecordValue) => void): unknown {
+  private finishReadResult(toolCallId: string, toolName: string, path: string, result: HttpResult, onData?: (data: RecordValue) => void, compactReport = false): unknown {
     const data = asRecord(result.data);
     if (successful(result)) onData?.(data);
     saveRunState(this.files, this.state);
-    return { ok: successful(result), httpStatus: result.status, data: result.data, toolCallId, toolName, path };
+    let output: unknown = result.data;
+    if (toolName === 'get_controls' && successful(result)) output = compactControls(data);
+    if (toolName === 'list_reports' && successful(result)) {
+      output = { ...data, reports: Array.isArray(data.reports) ? data.reports.map((raw) => {
+        const report = asRecord(raw);
+        return { id: report.id, title: report.title, available: report.available, queryFields: report.queryFields };
+      }) : [] };
+    }
+    if (toolName === 'get_report' && compactReport && successful(result)) {
+      const envelope = asRecord(result.data);
+      output = { ...envelope, compact: true, data: compactValue(envelope.data), detail_available: true };
+    }
+    return { ok: successful(result), httpStatus: result.status, data: output, toolCallId, toolName, path };
   }
 
   private async executeMutationTool(call: ToolCall, turn: PendingToolTurn, type: string, payload: RecordValue): Promise<unknown> {

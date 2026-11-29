@@ -177,6 +177,27 @@ export class EvaluationStore {
     };
   }
 
+  deleteRun(runId: string): 'deleted' | 'not_found' | 'active' {
+    return this.db.transaction(() => {
+      const row = this.db.prepare('SELECT status FROM runs WHERE run_id = ?').get(runId) as { status: string } | undefined;
+      if (!row) return 'not_found';
+      const pending = this.db.prepare("SELECT 1 FROM commands WHERE run_id = ? AND status = 'running' LIMIT 1").get(runId);
+      if (row.status === 'active' || pending) return 'active';
+
+      // A user-requested deletion removes the whole run record, including its
+      // append-only audit trail. Keep the trigger in place for all other runs.
+      this.db.exec('DROP TRIGGER IF EXISTS audit_records_no_delete');
+      this.db.prepare('DELETE FROM player_credentials WHERE run_id = ?').run(runId);
+      this.db.prepare('DELETE FROM commands WHERE run_id = ?').run(runId);
+      this.db.prepare('DELETE FROM checkpoints WHERE run_id = ?').run(runId);
+      this.db.prepare('DELETE FROM audit_records WHERE run_id = ?').run(runId);
+      this.db.prepare('DELETE FROM runs WHERE run_id = ?').run(runId);
+      this.db.exec(`CREATE TRIGGER audit_records_no_delete BEFORE DELETE ON audit_records
+        BEGIN SELECT RAISE(ABORT, 'audit records are append-only'); END`);
+      return 'deleted';
+    })();
+  }
+
   getSession(runId: string): PlayerSessionState | undefined {
     const run = this.getRun(runId);
     return run ? decodePlayerSessionState(run.sessionJson) : undefined;

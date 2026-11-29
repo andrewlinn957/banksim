@@ -64,6 +64,7 @@ Each attempt is written under `<outputDirectory>/<sanitised-run-id>/`:
 - `transcript.jsonl` contains the prompt inputs, tool contracts, every player request and returned result, model response/tool call, usage, retries, transcript gaps and terminal events.
 - `prompt.txt` is the exact prompt file bytes decoded as UTF-8.
 - `player-export.json` is the familiar player-facing BankSim export, never the admin bundle.
+- `scenario-evaluation.json` contains the final player-visible scenario report, including BankSim's existing objective score when the selected scenario defines goals. It is omitted for runs without an available scenario report; no benchmark-wide score is inferred.
 
 Local files contain the prompt and model transcript. Protect the output directory as you would other evaluation records. Credentials and authorization headers are not written to these files or sent in model messages.
 
@@ -95,4 +96,37 @@ The examples include tasks and launch settings using the same CLI. Set the run c
 
 `openai-compatible` sends a Chat Completions request to `<baseUrl>/chat/completions`, with `model`, `messages`, `tools`, `tool_choice: "auto"`, and configured `temperature`, `top_p` and `seed` when supplied. The [OpenAI Chat Completions API reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) documents these fields. OpenAI currently marks `seed` and the returned `system_fingerprint` as deprecated; the seed is best effort and does not guarantee identical model decisions. Other compatible endpoints may differ, so check the selected provider's documentation.
 
+`openai-responses` sends requests to `<baseUrl>/responses`, translates the saved chat-shaped history into Responses API input items, and converts returned `function_call` items back into the client's tool-call contract. The BankSim client still executes each function locally against the run-scoped player API and returns `function_call_output` items on the next request; OpenAI does not run the BankSim game or manage this agent loop. Reasoning effort is sent as `reasoning: { effort }`. Responses are requested with `store: false`; encrypted reasoning items are included and the complete output items are retained locally and returned with tool results on the next turn. This is the recommended adapter for GPT-6 Luna and other models whose function tools or reasoning controls are designed for Responses. The Responses API adapter rejects `seed` because it is not part of this adapter's supported request settings.
+
+The OpenAI Agents API is a separate, managed Codex agent runtime with its own sessions and execution environment. It is not required for this harness: BankSim needs the application to retain control over player credentials, tool execution, run budgets and transcript provenance. See the [OpenAI Agents API choices](https://developers.openai.com/api/docs/guides/agents) and [GPT-6 Luna model guidance](https://developers.openai.com/api/docs/models/gpt-6-luna). Luna supports function calling through Chat Completions only with `reasoning_effort: "none"`; use `openai-responses` to use its Responses function calling and reasoning controls.
+
 The transcript records provider-supplied identity and usage as harness provenance. It cannot prove that a client was honest or expose hidden model reasoning.
+
+## Local Eval Studio
+
+The local Studio lets you define the prompt and plain-language objectives for each Eval, select a scenario and shared simulation conditions, then run one or more model candidates sequentially. Candidates receive separate matched BankSim runs. The Studio shows each transcript, player export and available BankSim scenario report side by side; it does not invent an overall score or ranking. The no-progress limit is configurable per Eval (default 12 consecutive tool turns without advancing, maximum 1,000), which prevents endless read-only loops while allowing more exploration when needed.
+
+Set the BankSim admin token in the local process environment, then start the Studio:
+
+```sh
+export BANKSIM_ADMIN_TOKEN='owner-admin-token'
+banksim-eval studio
+```
+
+Open the loopback URL printed by the command. By default, Eval definitions and results are stored under `~/.banksim-eval/` with owner-only directory and file permissions. Use `--data-dir <path>` to choose another folder, `--port <number>` to select a port, or `--admin-token-env <name>` to choose a different environment-variable name. Use HTTPS for a remote BankSim API. Provider keys stay in environment variables named in each candidate row; the Studio never asks you to paste a key into the GUI.
+
+By default the Studio is an owner-side local app. It keeps the admin credential and provider keys in its Node process, issues each candidate a separate run-scoped player token, and gives the model only that token's player tools. Player tokens are held in memory only and rotated for the Studio's own incomplete runs after restart. Docker and Playwright are not required to launch the Studio or run an Eval.
+
+For a private VPS deployment, the process can instead sit behind a Tailscale-only reverse proxy. In that arrangement Eval definitions, transcripts, the BankSim admin credential and provider keys live on the VPS, not on the desktop. Restrict access to trusted tailnet users and use HTTPS for BankSim and provider endpoints. The operator procedure is in [`docs/evaluation/private-studio-deployment.md`](../docs/evaluation/private-studio-deployment.md).
+
+The Studio exposes per-Eval model inputs: an editable system instruction, an editable opening-briefing template, and JSON overrides for the generated BankSim tool definitions. `{{briefing}}` in the briefing template is replaced with the live JSON briefing returned for that run. The tool override object is keyed by existing player-tool name and can change `description`, replace `parameters`, or set `enabled` to `false`; it cannot register new tools. BankSim still validates every action server-side. Tool schemas are state-dependent, so the Studio can show the known tool names before connecting to an API, but exact descriptions and schemas are only available after a run is created. The request preview labels these dynamic parts rather than presenting them as exact static content.
+
+The experimental Studio command is included in the built evaluation-client package. It requires the BankSim admin runtime endpoint `/admin/v1/runtime` in addition to the existing admin scenario/run/credential endpoints.
+
+To run the local end-to-end pipeline check from a Banksim checkout:
+
+```sh
+npm run test:studio-e2e
+```
+
+This builds the packaged CLI, starts an in-memory BankSim API and the compiled Studio CLI, and runs two matched candidates with the deterministic mock adapter. It does not contact a paid provider or VPS.

@@ -28,7 +28,7 @@ import { buildDraftTransactionLabels, capitalMarketsInstrumentsForArea, PLAYER_C
 import { summarizeQueuedPlayerTransactions } from '../src/application/playerTransactions';
 import { getCapitalMarketsInstrument } from '../src/capitalMarkets/catalogue';
 import { buildPlayerNextClosePreview } from '../src/application/playerPreview';
-import { buildPlayerReport, findPlayerHelpTopic, playerReportAvailability } from '../src/application/playerReports';
+import { buildPlayerAgentOverview, buildPlayerReport, findPlayerHelpTopic, listPlayerHelpTopics, playerReportAvailability } from '../src/application/playerReports';
 import { buildHelpCenterData } from '../src/presentation/help';
 import { buildTreasuryTransactionLimits } from '../src/presentation/treasuryLimits';
 import { monthsForPlayerAdvance } from '../src/application/playerTime';
@@ -71,6 +71,14 @@ const AdminScenarioListResponse = Type.Object({
     description: Type.String(),
     source: Type.Union([Type.Literal('public'), Type.Literal('private')]),
   })),
+});
+
+const AdminRuntimeInfoResponse = Type.Object({
+  engineVersion: Type.String(),
+  maxAdvanceMonths: Type.Integer(),
+  maxHorizonMonths: Type.Integer(),
+  scenarioVersion: Type.String(),
+  scenarioCatalogHash: Type.String(),
 });
 
 export interface BankSimServerOptions {
@@ -359,6 +367,14 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
       })),
     }));
 
+    adminApi.get('/runtime', { schema: { tags: ['admin'], security: routeSecurity, response: { 200: AdminRuntimeInfoResponse, 401: ApiErrorResponse } } }, async () => ({
+      engineVersion: options.engineVersion,
+      maxAdvanceMonths,
+      maxHorizonMonths,
+      scenarioVersion,
+      scenarioCatalogHash,
+    }));
+
     adminApi.post('/runs', { schema: { tags: ['admin'], body: AdminCreateRunBody, security: routeSecurity, response: { 201: Type.Unknown(), 400: ApiErrorResponse, 401: ApiErrorResponse, 409: ApiErrorResponse } } }, async (request, reply) => {
       const body = request.body as Static<typeof AdminCreateRunBody>;
       if (body.engineVersion !== options.engineVersion) return sendProblem(reply, request.id, 409, 'ENGINE_VERSION_MISMATCH', 'Requested engine release is not served by this process');
@@ -397,6 +413,16 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
       if (!run) return sendProblem(reply, request.id, 404, 'RUN_NOT_FOUND', 'Run not found');
       const session = decodePlayerSessionState(run.sessionJson);
       return { requestId: request.id, runId, status: run.status, revision: run.revision, simulationStep: session.bankState.time.step, stopReason: run.stopReason, createdAt: run.createdAt, updatedAt: run.updatedAt, manifest: run.manifest, credentials: options.store.listCredentials(runId) };
+    });
+
+    adminApi.delete('/runs/:runId', { schema: { tags: ['admin'], params: RunIdParams, security: routeSecurity, response: { 200: Type.Unknown(), 401: ApiErrorResponse, 404: ApiErrorResponse, 409: ApiErrorResponse } } }, async (request, reply) => {
+      const runId = getAdminId(request);
+      return withRunLock(runId, () => {
+        const result = options.store.deleteRun(runId);
+        if (result === 'not_found') return sendProblem(reply, request.id, 404, 'RUN_NOT_FOUND', 'Run not found');
+        if (result === 'active') return sendProblem(reply, request.id, 409, 'RUN_ACTIVE', 'An active run cannot be deleted; stop it first and retry after it becomes terminal');
+        return { requestId: request.id, runId, deleted: true };
+      });
     });
 
     adminApi.post('/runs/:runId/credentials', { schema: { tags: ['admin'], params: RunIdParams, body: CredentialIssueBody, security: routeSecurity, response: { 201: Type.Unknown(), 401: ApiErrorResponse } } }, async (request, reply) => {
@@ -552,6 +578,23 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
       return data;
     });
 
+    playerApi.get('/runs/:runId/agent/overview', { schema: { tags: ['player'], params: RunIdParams, security: routeSecurity } }, async (request) => {
+      requireScope(request, 'player:read');
+      const runId = getPlayerId(request);
+      const { run, session } = loadSession(runId);
+      const data = {
+        requestId: request.id, runId, revision: session.revision,
+        simulationStep: session.bankState.time.step, status: session.status,
+        stopReason: session.stopReason ?? null,
+        monthsRemaining: session.horizonMonths === undefined ? null : Math.max(0, session.horizonMonths - (session.bankState.time.step - session.openingState.time.step)),
+        evaluationLimits: run.manifest.evaluationLimits,
+        agentOverview: buildPlayerAgentOverview(session),
+        contractVersion: 'banksim-agent-compact-v1',
+      };
+      recordRead(runId, request, data);
+      return data;
+    });
+
     playerApi.get('/runs/:runId/controls', { schema: { tags: ['player'], params: RunIdParams, security: routeSecurity } }, async (request) => {
       requireScope(request, 'player:read');
       const runId = getPlayerId(request);
@@ -609,6 +652,15 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
       const topic = findPlayerHelpTopic(session, topicId);
       if (!topic) return sendProblem(reply, request.id, 404, 'HELP_TOPIC_NOT_FOUND', 'Help topic not found');
       const data = { requestId: request.id, runId, topic };
+      recordRead(runId, request, data);
+      return data;
+    });
+
+    playerApi.get('/runs/:runId/help-topics', { schema: { tags: ['player'], params: RunIdParams, security: routeSecurity } }, async (request) => {
+      requireScope(request, 'player:read');
+      const runId = getPlayerId(request);
+      const { session } = loadSession(runId);
+      const data = { requestId: request.id, runId, topics: listPlayerHelpTopics(session) };
       recordRead(runId, request, data);
       return data;
     });

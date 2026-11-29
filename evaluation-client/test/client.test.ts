@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { loadClientConfig, parseClientConfig, publicConfigSnapshot } from '../src/config.js';
 import { EvaluationRunner } from '../src/runner.js';
-import { DeterministicMockProvider, OpenAICompatibleProvider, ProviderError } from '../src/providers.js';
+import { DeterministicMockProvider, OpenAICompatibleProvider, OpenAIResponsesProvider, ProviderError } from '../src/providers.js';
 import { buildPlayerTools } from '../src/tools.js';
 import type { JsonObject, ProviderRequest } from '../src/types.js';
 
@@ -158,6 +158,100 @@ describe('standalone client contracts', () => {
     expect(response.message.tool_calls).toHaveLength(2);
     expect(response.usage).toMatchObject({ prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 });
     expect(response.systemFingerprint).toBe('fp-test');
+  });
+
+  it('uses Responses API input items and normalizes function calls for the BankSim tool loop', async () => {
+    const fetchMock = vi.fn(async (_input: URL | RequestInfo, _init?: RequestInit) => new Response(JSON.stringify({
+      id: 'resp-test', model: 'gpt-6-luna', status: 'completed', service_tier: 'default',
+      output: [
+        { type: 'reasoning', id: 'rs-test', encrypted_content: 'opaque-reasoning-state', summary: [] },
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'I will inspect the bank.' }] },
+        { type: 'function_call', id: 'fc-1', call_id: 'call-1', name: 'get_overview', arguments: '{}' },
+      ],
+      usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = new OpenAIResponsesProvider('https://api.openai.com/v1', 'provider-secret');
+    const request: ProviderRequest = {
+      model: 'gpt-6-luna',
+      messages: [
+        { role: 'system', content: 'Follow the BankSim protocol.' },
+        { role: 'user', content: 'Maximise profit.' },
+        { role: 'assistant', content: null, tool_calls: [{ id: 'prior-call', type: 'function', function: { name: 'get_overview', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: 'prior-call', name: 'get_overview', content: '{"ok":true}' },
+      ],
+      tools: buildPlayerTools(controls, { reports: [] }),
+      sampling: { reasoningEffort: 'none', requestTimeoutMs: 5000, maxProviderRetries: 2 },
+    };
+    const response = await provider.complete(request);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe('https://api.openai.com/v1/responses');
+    expect((init?.headers as Record<string, string>).authorization).toBe('Bearer provider-secret');
+    const body = JSON.parse(String(init?.body)) as Record<string, any>;
+    expect(body).toMatchObject({ model: 'gpt-6-luna', tool_choice: 'auto', parallel_tool_calls: false, reasoning: { effort: 'none' }, store: false, include: ['reasoning.encrypted_content'] });
+    expect(body.input).toEqual([
+      { role: 'system', content: 'Follow the BankSim protocol.' },
+      { role: 'user', content: 'Maximise profit.' },
+      { type: 'function_call', call_id: 'prior-call', name: 'get_overview', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'prior-call', output: '{"ok":true}' },
+    ]);
+    expect(body.tools).toContainEqual(expect.objectContaining({ type: 'function', name: 'get_overview', parameters: expect.any(Object) }));
+    expect(JSON.stringify(body)).not.toContain('provider-secret');
+    expect(response.message).toMatchObject({
+      role: 'assistant', content: 'I will inspect the bank.',
+      tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'get_overview', arguments: '{}' } }],
+      responsesOutputItems: expect.arrayContaining([expect.objectContaining({ type: 'reasoning', encrypted_content: 'opaque-reasoning-state' })]),
+    });
+    expect(response.finishReason).toBe('completed');
+    expect(response.usage).toMatchObject({ input_tokens: 10, output_tokens: 5, total_tokens: 15 });
+    expect(response.returnedModel).toBe('gpt-6-luna');
+
+    await provider.complete({ ...request, messages: [
+      ...request.messages,
+      response.message,
+      { role: 'tool', tool_call_id: 'call-1', name: 'get_overview', content: '{"ok":true}' },
+    ] });
+    const followupBody = JSON.parse(String(fetchMock.mock.calls[1]![1]?.body)) as Record<string, any>;
+    expect(followupBody.input.slice(-4)).toEqual([
+      { type: 'reasoning', id: 'rs-test', encrypted_content: 'opaque-reasoning-state', summary: [] },
+      { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'I will inspect the bank.' }] },
+      { type: 'function_call', id: 'fc-1', call_id: 'call-1', name: 'get_overview', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'call-1', output: '{"ok":true}' },
+    ]);
+  });
+
+  it('surfaces a bounded provider error message and code without exposing request credentials', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      error: { message: 'Unsupported parameter: reasoning_effort', type: 'invalid_request_error', code: 'unsupported_parameter' },
+    }), { status: 400, headers: { 'content-type': 'application/json' } })));
+    const provider = new OpenAIResponsesProvider('https://api.openai.com/v1', 'provider-secret');
+    const request: ProviderRequest = {
+      model: 'gpt-6-luna', messages: [], tools: [],
+      sampling: { requestTimeoutMs: 5000, maxProviderRetries: 0 },
+    };
+    let error: unknown;
+    try { await provider.complete(request); } catch (caught) { error = caught; }
+    expect(error).toBeInstanceOf(ProviderError);
+    expect((error as Error).message).toMatch(/unsupported_parameter.*Unsupported parameter/);
+    expect((error as Error).message).not.toContain('provider-secret');
+  });
+
+  it('loads OpenAI Responses API as a keyed provider adapter', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'banksim-responses-config-test-'));
+    try {
+      writeFileSync(join(directory, 'prompt.md'), 'Manage the bank.');
+      const configPath = join(directory, 'config.json');
+      writeFileSync(configPath, JSON.stringify({
+        serverUrl: 'https://banksim.example', runId: 'run-responses', playerTokenEnv: 'BANKSIM_PLAYER_TOKEN',
+        provider: { adapter: 'openai-responses', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY', model: 'gpt-6-luna', reasoningEffort: 'low' },
+        promptFile: './prompt.md', outputDirectory: './results',
+      }));
+      const loaded = loadClientConfig(configPath, { BANKSIM_PLAYER_TOKEN: 'player-token', OPENAI_API_KEY: 'model-key' });
+      expect(loaded.config.provider).toMatchObject({ adapter: 'openai-responses', model: 'gpt-6-luna', reasoningEffort: 'low' });
+      expect(publicConfigSnapshot(loaded.config).provider).toMatchObject({ adapter: 'openai-responses' });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it('saves the server tool/report contract versions with the effective opening tools', async () => {

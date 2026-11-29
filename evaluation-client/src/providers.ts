@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ModelProvider, ProviderRequest, ProviderResponse, ToolCall } from './types.js';
+import type { ChatMessage, ModelProvider, ProviderRequest, ProviderResponse, ToolCall } from './types.js';
 
 export class ProviderError extends Error {
   constructor(
@@ -20,6 +20,45 @@ const providerEndpoint = (baseUrl: string): string => {
   return url.toString();
 };
 
+const responsesEndpoint = (baseUrl: string): string => {
+  const url = new URL(baseUrl);
+  const path = url.pathname.replace(/\/+$/, '');
+  url.pathname = path.endsWith('/responses') ? path : `${path}/responses`;
+  return url.toString();
+};
+
+const responseInput = (messages: ChatMessage[]): Array<Record<string, unknown>> => messages.flatMap((message) => {
+  if (message.role === 'tool') {
+    if (!message.tool_call_id) throw new ProviderError('Tool result is missing its function call ID', undefined, false, 'invalid_response');
+    return [{ type: 'function_call_output', call_id: message.tool_call_id, output: message.content ?? '' }];
+  }
+  const preservedOutput = message.responsesOutputItems;
+  if (message.role === 'assistant' && Array.isArray(preservedOutput)) {
+    return preservedOutput.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)));
+  }
+  const items: Array<Record<string, unknown>> = [];
+  if (message.content !== null && message.content !== undefined) items.push({ role: message.role, content: message.content });
+  for (const call of message.tool_calls ?? []) {
+    items.push({ type: 'function_call', call_id: call.id, name: call.function.name, arguments: call.function.arguments });
+  }
+  return items;
+});
+
+const readProviderError = async (response: Response): Promise<string> => {
+  let payload: Record<string, unknown> = {};
+  try {
+    const value = await response.json() as unknown;
+    if (value && typeof value === 'object' && !Array.isArray(value)) payload = value as Record<string, unknown>;
+  } catch { /* use a status-only error when the provider body is not JSON */ }
+  const rawError = payload.error && typeof payload.error === 'object' && !Array.isArray(payload.error)
+    ? payload.error as Record<string, unknown> : {};
+  const code = typeof rawError.code === 'string' ? rawError.code.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 80) : '';
+  const detail = typeof rawError.message === 'string'
+    ? rawError.message.replace(/Bearer\s+\S+/gi, '[redacted]').replace(/sk-[A-Za-z0-9_-]{12,}/g, '[redacted]').slice(0, 500)
+    : '';
+  return `OpenAI Responses API returned HTTP ${response.status}${code ? ` (${code})` : ''}${detail ? `: ${detail}` : ''}`;
+};
+
 export class OpenAICompatibleProvider implements ModelProvider {
   readonly adapter = 'openai-compatible';
   private readonly endpoint: string;
@@ -37,6 +76,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       ...(request.sampling.temperature !== undefined ? { temperature: request.sampling.temperature } : {}),
       ...(request.sampling.topP !== undefined ? { top_p: request.sampling.topP } : {}),
       ...(request.sampling.seed !== undefined ? { seed: request.sampling.seed } : {}),
+      ...(request.sampling.reasoningEffort !== undefined ? { reasoning_effort: request.sampling.reasoningEffort } : {}),
     };
     const started = performance.now();
     let response: Response;
@@ -107,6 +147,103 @@ export class OpenAICompatibleProvider implements ModelProvider {
   }
 }
 
+/** Calls OpenAI's Responses API while leaving function execution and the game loop in this client. */
+export class OpenAIResponsesProvider implements ModelProvider {
+  readonly adapter = 'openai-responses';
+  private readonly endpoint: string;
+
+  constructor(baseUrl: string, private readonly apiKey: string | undefined) {
+    this.endpoint = responsesEndpoint(baseUrl);
+  }
+
+  async complete(request: ProviderRequest): Promise<ProviderResponse> {
+    if (request.sampling.seed !== undefined) {
+      throw new ProviderError('The Responses API adapter does not support a seed; remove the seed setting or use Chat Completions', undefined, false, 'invalid_response');
+    }
+    const tools = request.tools.map(({ function: fn }) => ({
+      type: 'function', name: fn.name, description: fn.description, parameters: fn.parameters,
+    }));
+    const payload = {
+      model: request.model,
+      input: responseInput(request.messages),
+      tools,
+      tool_choice: 'auto',
+      parallel_tool_calls: false,
+      store: false,
+      include: ['reasoning.encrypted_content'],
+      ...(request.sampling.reasoningEffort !== undefined ? { reasoning: { effort: request.sampling.reasoningEffort } } : {}),
+      ...(request.sampling.temperature !== undefined ? { temperature: request.sampling.temperature } : {}),
+      ...(request.sampling.topP !== undefined ? { top_p: request.sampling.topP } : {}),
+    };
+    const started = performance.now();
+    let response: Response;
+    try {
+      response = await fetch(this.endpoint, {
+        method: 'POST', redirect: 'error',
+        headers: {
+          accept: 'application/json', 'content-type': 'application/json',
+          ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(request.sampling.requestTimeoutMs),
+      });
+    } catch (error) {
+      const timedOut = error instanceof Error && error.name === 'TimeoutError';
+      throw new ProviderError(
+        timedOut ? 'Model provider request timed out' : 'Model provider request failed before a response was received',
+        undefined, true, timedOut ? 'timeout' : 'transport',
+      );
+    }
+    if (!response.ok) {
+      const retryable = response.status === 408 || response.status === 409 || response.status === 429 || response.status >= 500;
+      const message = await readProviderError(response);
+      throw new ProviderError(message, response.status, retryable, response.status === 408 ? 'timeout' : 'http');
+    }
+    let raw: Record<string, unknown>;
+    try { raw = await response.json() as Record<string, unknown>; }
+    catch { throw new ProviderError('Model provider returned an invalid JSON response', response.status, false, 'invalid_response'); }
+    if (!Array.isArray(raw.output)) throw new ProviderError('Responses API response did not include output items', response.status, false, 'invalid_response');
+
+    let text = '';
+    let refusal: string | null = null;
+    const returnedToolCalls: ToolCall[] = [];
+    for (const rawItem of raw.output) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+      const item = rawItem as Record<string, unknown>;
+      if (item.type === 'function_call') {
+        if (typeof item.name !== 'string' || typeof item.arguments !== 'string' || typeof item.call_id !== 'string') {
+          throw new ProviderError('Responses API returned a malformed function call', response.status, false, 'invalid_response');
+        }
+        returnedToolCalls.push({ id: item.call_id, type: 'function', function: { name: item.name, arguments: item.arguments } });
+      } else if (item.type === 'message' && Array.isArray(item.content)) {
+        for (const rawPart of item.content) {
+          if (!rawPart || typeof rawPart !== 'object' || Array.isArray(rawPart)) continue;
+          const part = rawPart as Record<string, unknown>;
+          if (part.type === 'output_text' && typeof part.text === 'string') text += part.text;
+          else if (part.type === 'refusal' && typeof part.refusal === 'string') refusal = part.refusal;
+        }
+      }
+    }
+    const usage = raw.usage && typeof raw.usage === 'object' && !Array.isArray(raw.usage) ? raw.usage as Record<string, unknown> : null;
+    return {
+      id: typeof raw.id === 'string' ? raw.id : randomUUID(),
+      requestedModel: request.model,
+      returnedModel: typeof raw.model === 'string' ? raw.model : null,
+      message: {
+        role: 'assistant', content: text || null,
+        ...(returnedToolCalls.length ? { tool_calls: returnedToolCalls, responsesOutputItems: raw.output } : {}),
+        ...(refusal !== null ? { refusal } : {}),
+      },
+      finishReason: typeof raw.status === 'string' ? raw.status : null,
+      usage,
+      systemFingerprint: null,
+      serviceTier: typeof raw.service_tier === 'string' ? raw.service_tier : null,
+      rawResponse: raw,
+      latencyMs: Math.max(0, performance.now() - started),
+    };
+  }
+}
+
 export class DeterministicMockProvider implements ModelProvider {
   readonly adapter = 'mock';
   private nextCompletion = 0;
@@ -155,7 +292,10 @@ export class DeterministicMockProvider implements ModelProvider {
   }
 }
 
-export const createProvider = (args: { adapter: 'openai-compatible' | 'mock'; baseUrl?: string; apiKey?: string }): ModelProvider =>
-  args.adapter === 'mock'
-    ? new DeterministicMockProvider()
-    : new OpenAICompatibleProvider(args.baseUrl ?? (() => { throw new Error('OpenAI-compatible provider requires baseUrl'); })(), args.apiKey);
+export const createProvider = (args: { adapter: 'openai-compatible' | 'openai-responses' | 'mock'; baseUrl?: string; apiKey?: string }): ModelProvider => {
+  if (args.adapter === 'mock') return new DeterministicMockProvider();
+  const baseUrl = args.baseUrl ?? (() => { throw new Error('OpenAI provider requires baseUrl'); })();
+  return args.adapter === 'openai-responses'
+    ? new OpenAIResponsesProvider(baseUrl, args.apiKey)
+    : new OpenAICompatibleProvider(baseUrl, args.apiKey);
+};

@@ -16,6 +16,8 @@ chmod 600 .env
 
 Edit `deploy/.env` on the VPS. Set a unique release ID in `BANKSIM_ENGINE_VERSION` and `BANKSIM_IMAGE_TAG`, choose `BANKSIM_PORT`, and replace the admin token with a high-entropy value. Generate the secret with an approved local secret manager or `openssl rand -hex 32`; keep it out of source control, command transcripts and evaluation-client configuration. Keep an encrypted copy in the owner's secret store. The public catalogue version defaults to `public-catalogue-v1`; when private definitions are mounted, their catalogue hash is recorded in the run manifest.
 
+The BankSim API is the long-running game server, not something the Studio generates for each Eval. Install it once on the VPS using the Compose steps below. Compose binds it to `127.0.0.1:3000`, so the Studio on the same VPS can use `http://127.0.0.1:3000` in Section 2; it is not exposed directly to the internet. Set `BANKSIM_ADMIN_TOKEN` in the API's `deploy/.env` and set the same value as `BANKSIM_ADMIN_TOKEN` in `/etc/banksim-eval-studio.env` for the Studio service. The Studio's OpenAI key is separate. Do not paste either secret into the browser. Use the full reviewed Git commit SHA as the immutable engine release and image tag.
+
 To use private scenarios, install the owner-controlled JSON file at `deploy/private-scenarios/scenarios.json`, set `BANKSIM_PRIVATE_SCENARIOS_FILE=/private-scenarios/scenarios.json` in `deploy/.env`, and restrict the host file to the owner and service operator. Compose mounts the directory read-only; Git ignores JSON files in that directory. Preserve the source file in the owner's protected configuration and backup system. The file format and validation rules are in [`deploy/private-scenarios/README.md`](../../deploy/private-scenarios/README.md). Use the admin-only `GET /admin/v1/scenarios` route to see IDs and descriptions before creating a run. That route never returns shock parameters.
 
 Start the service:
@@ -33,6 +35,8 @@ Compose publishes the container only on VPS loopback and stores SQLite in the pe
 curl --fail http://127.0.0.1:3000/health
 curl --fail http://127.0.0.1:3000/openapi.json
 ```
+
+After configuring the same admin token in the Studio service environment, restart `banksim-eval-studio.service` and enter `http://127.0.0.1:3000` as the API URL. The named Compose volume preserves BankSim runs across container restarts. Disposable in-memory test APIs do not preserve runs.
 
 Put the service behind the VPS's existing HTTPS reverse proxy for remote player access. Configure that proxy to restrict `/admin/v1/` to the owner's private network, VPN or SSH tunnel. Keep administrator authentication enabled even on that private path. Allow player `/api/v1/` access only over HTTPS. Do not expose port 3000 directly to the internet. No VPS, proxy, firewall or TLS configuration has been tested here.
 
@@ -115,6 +119,8 @@ On a normal process restart, SQLite restores complete sessions and the server re
 ## Updating, rollback and logs
 
 Each run is pinned to the served engine build. Before changing the image tag, finish or explicitly stop all active runs. The server refuses to start on a different build while incompatible runs remain active; it will not silently continue them under new code. Keep old source commits and image tags for historical replay.
+
+The compact agent protocol additionally requires the `agent/overview` and `help-topics` player endpoints. Deploy the API and Studio runner from the same release. Existing runs remain pinned to their original API build and cannot be queried with a different build; preserve the previous image and rely on the Studio's saved artifacts for archived results until replaying them with the matching release. Do not relabel a changed image with an old build digest to bypass this boundary.
 
 Before an update, create and verify a backup, set a new immutable `BANKSIM_ENGINE_VERSION` and `BANKSIM_IMAGE_TAG` in `deploy/.env`, and build/start the new image:
 

@@ -1,4 +1,52 @@
-import type { FunctionToolDefinition, JsonObject } from './types.js';
+import type { FunctionToolDefinition, JsonObject, ToolDefinitionOverrides } from './types.js';
+
+export const PLAYER_TOOL_NAMES = [
+  'get_overview', 'get_controls', 'list_reports', 'get_report', 'list_help_topics', 'get_help', 'preview_next_close', 'get_player_export',
+  'update_decisions', 'queue_transaction', 'cancel_transaction', 'set_risk_appetite', 'set_safety_pause', 'advance_time',
+] as const;
+const playerToolNameSet = new Set<string>(PLAYER_TOOL_NAMES);
+
+export const parseToolDefinitionOverrides = (value: unknown): ToolDefinitionOverrides => {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== 'object' || Array.isArray(value)) throw new Error('Tool-definition overrides must be an object keyed by BankSim player-tool name');
+  const result: ToolDefinitionOverrides = {};
+  for (const [name, raw] of Object.entries(value)) {
+    if (!playerToolNameSet.has(name)) throw new Error(`Tool-definition override ${name} is not a BankSim player tool`);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Tool-definition override ${name} must be an object`);
+    const item = raw as Record<string, unknown>;
+    if (Object.keys(item).some((key) => !['enabled', 'description', 'parameters'].includes(key))) throw new Error(`Tool-definition override ${name} may contain only enabled, description and parameters`);
+    const override: ToolDefinitionOverrides[string] = {};
+    if (item.enabled !== undefined) {
+      if (typeof item.enabled !== 'boolean') throw new Error(`Tool-definition override ${name}.enabled must be boolean`);
+      override.enabled = item.enabled;
+    }
+    if (item.description !== undefined) {
+      if (typeof item.description !== 'string' || item.description.length > 10_000) throw new Error(`Tool-definition override ${name}.description must be text no longer than 10000 characters`);
+      override.description = item.description;
+    }
+    if (item.parameters !== undefined) {
+      if (!item.parameters || typeof item.parameters !== 'object' || Array.isArray(item.parameters)) throw new Error(`Tool-definition override ${name}.parameters must be a JSON schema object`);
+      if (JSON.stringify(item.parameters).length > 100_000) throw new Error(`Tool-definition override ${name}.parameters exceeds 100 KB`);
+      override.parameters = item.parameters as JsonObject;
+    }
+    result[name] = override;
+  }
+  return result;
+};
+
+export const applyPlayerToolDefinitionOverrides = (tools: FunctionToolDefinition[], overrides: ToolDefinitionOverrides = {}): FunctionToolDefinition[] => tools.flatMap((tool) => {
+  const override = overrides[tool.function.name];
+  if (!override) return [tool];
+  if (override.enabled === false) return [];
+  return [{
+    ...tool,
+    function: {
+      ...tool.function,
+      ...(override.description !== undefined ? { description: override.description } : {}),
+      ...(override.parameters !== undefined ? { parameters: structuredClone(override.parameters) } : {}),
+    },
+  }];
+});
 
 interface ControlDefinition {
   id: string;
@@ -181,11 +229,11 @@ export const buildPlayerTools = (controls: ControlsResponse, reportCatalog: Repo
     const field = control.inputFields[0];
     const currentValue = field ? controls.currentValues[field] : undefined;
     const choices = field ? control.fieldChoices?.[field] ?? control.choices : control.choices;
-    const schema = choices?.length
+      const schema = choices?.length
       ? (typeof choices[0] === 'number'
-          ? numberSchema(`${control.label}. ${control.description} Units: ${control.units}. GUI: ${control.guiLocation}. Current value: ${String(currentValue)}.`, control.minimum, control.maximum, choices)
-          : stringSchema(`${control.label}. ${control.description} Units: ${control.units}. GUI: ${control.guiLocation}. Current value: ${String(currentValue)}.`, choices))
-      : numberSchema(`${control.label}. ${control.description} Units: ${control.units}. GUI: ${control.guiLocation}. Current value: ${String(currentValue)}.${control.sliderStep !== undefined ? ` GUI slider step ${control.sliderStep}; intermediate numeric input values are accepted.` : ''}`, control.minimum, control.maximum);
+          ? numberSchema(`${control.units}; current=${String(currentValue)}.`, control.minimum, control.maximum, choices)
+          : stringSchema(`${control.units}; current=${String(currentValue)}.`, choices))
+      : numberSchema(`${control.units}; current=${String(currentValue)}.${control.sliderStep !== undefined ? ' Intermediate values allowed.' : ''}`, control.minimum, control.maximum);
     policyProperties[control.id] = schema;
   }
 
@@ -211,30 +259,25 @@ export const buildPlayerTools = (controls: ControlsResponse, reportCatalog: Repo
     .filter((kind) => !queuedKinds.has(kind) && activeDrafts[draftPropertyByTransactionKind[kind]] !== undefined);
   const queuedIds = queuedTransactions.map(({ id }) => id);
 
-  const reportToolParameters: JsonObject = {
-    type: 'object',
-    anyOf: availableReports.map((report) => {
-      const properties: Record<string, JsonObject> = {
-        report_id: { type: 'string', const: report.id, description: `${report.title} (${report.id}).` },
-      };
-      const queryProperties = report.querySchema?.properties as Record<string, JsonObject> | undefined;
-      if (queryProperties && Object.keys(queryProperties).length > 0) {
-        properties.query = {
-          ...report.querySchema!,
-          description: `Optional query fields for ${report.id}; these are the fields and limits returned by the shared BankSim report registry.`,
-        };
-      }
-      return objectSchema(properties, ['report_id']);
+  const reportToolParameters = objectSchema({
+    report_id: stringSchema(`Report ID. Query fields: ${availableReports.map((report) => `${report.id}=${(report.queryFields ?? []).join('|') || 'none'}`).join('; ')}`, reportIds),
+    query: objectSchema({
+      offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 500 },
+      department: stringSchema('Department.', ['Customers', 'Lending', 'Treasury', 'Capital']),
+      unit: stringSchema('Capital history unit.', ['ratio', 'amount']),
+      selected: { type: 'array', items: { type: 'string' } }, years: stringSchema('History range.', ['all', '1', '3', '5']),
+      periodMonths: { type: 'integer', enum: [3, 12] }, portfolio: { type: 'string' },
     }),
-    description: 'Select one available report. Query fields are specific to the selected report.',
-  };
+    detail: { type: 'boolean', description: 'Default false returns a compact view; true returns the full report.' },
+  }, ['report_id']);
 
   const tools = [
-    functionTool('get_overview', 'Read the current player overview, simulation step, revision, horizon and stop status.', objectSchema({})),
-    functionTool('get_controls', 'Discover current GUI policies, draft form values, queued transactions, risk floors, Treasury limits, month boundaries and operational limits.', objectSchema({})),
-    functionTool('list_reports', 'Discover every player report and whether it is currently available.', objectSchema({})),
-    ...(reportIds.length > 0 ? [functionTool('get_report', `Request one available player-visible report. Available report IDs: ${reportIds.join(', ')}. Query fields and limits come from the report registry.`, reportToolParameters)] : []),
-    functionTool('get_help', 'Read a player help topic. Discover topic IDs through get_report with report_id report.help.', objectSchema({ topic_id: stringSchema('Player-visible help topic ID.') }, ['topic_id'])),
+    functionTool('get_overview', 'Compact current state: numeric financials, ratios, period and compliance. Full detail: get_report.', objectSchema({})),
+    functionTool('get_controls', 'Read current values, valid choices, limits, pending actions and control rules.', objectSchema({})),
+    functionTool('list_reports', 'List player-visible reports and availability.', objectSchema({})),
+    ...(reportIds.length > 0 ? [functionTool('get_report', 'Read a player-visible report. Default is compact; set detail=true for the complete human-equivalent report.', reportToolParameters)] : []),
+    functionTool('list_help_topics', 'List help topic IDs and titles; fetch only a needed topic with get_help.', objectSchema({})),
+    functionTool('get_help', 'Read one complete player help topic by ID.', objectSchema({ topic_id: stringSchema('Topic ID from list_help_topics.') }, ['topic_id'])),
     functionTool('preview_next_close', 'Request the GUI-equivalent next-close preview for a management area. This does not change the simulation.', objectSchema({
       department: stringSchema('Management area from the shared player control registry.', departments),
     }, ['department'])),

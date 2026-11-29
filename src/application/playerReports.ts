@@ -1,5 +1,6 @@
 import type { Department } from '../game/departments';
 import { departmentSummary } from '../game/departments';
+import { customerDeposits, periodHistory } from '../game/management';
 import { findScenarioDefinition } from '../config/scenarios';
 import { buildHelpCenterData, getHelpTopic } from '../presentation/help';
 import { buildPlayerCapitalMarketsQuote } from '../presentation/quotes';
@@ -231,6 +232,39 @@ export const playerReportAvailability = (session: PlayerSessionState) => PLAYER_
 });
 
 export const findPlayerHelpTopic = (session: PlayerSessionState, topicId: string) => getHelpTopic(buildHelpCenterData(session.bankState, session.config), topicId);
+
+/** Compact, numeric agent view. The ordinary report endpoint remains the full player presentation. */
+export const buildPlayerAgentOverview = (session: PlayerSessionState) => {
+  const state = session.bankState;
+  const history = session.stateHistory.length ? session.stateHistory : [state];
+  const quarter = periodHistory(history, 3).at(-1);
+  const assets = state.financial.balanceSheet.items.filter((item) => item.side === 'Asset').reduce((sum, item) => sum + item.balance, 0);
+  const liabilities = state.financial.balanceSheet.items.filter((item) => item.side === 'Liability').reduce((sum, item) => sum + item.balance, 0);
+  const risk = state.risk.riskMetrics;
+  const loans = departmentSummary('Lending', state, history).metrics[0].rawValue;
+  return {
+    units: { money: 'GBP', money_scale: 1, ratios: 'decimal (1 = 100%)', time: 'simulation months from opening' },
+    period: { step: state.time.step, date: state.time.date.toISOString(), months_remaining: session.horizonMonths === undefined ? null : Math.max(0, session.horizonMonths - (state.time.step - session.openingState.time.step)), horizon_months: session.horizonMonths ?? null, status: session.status },
+    balance_sheet_gbp: { total_assets: assets, total_liabilities: liabilities },
+    monthly_income_statement_gbp: {
+      net_income: state.financial.incomeStatement.netIncome,
+      net_interest_income: state.financial.incomeStatement.netInterestIncome,
+      operating_expenses: state.financial.incomeStatement.operatingExpenses,
+      provision_charge: state.financial.incomeStatement.provisionCharge,
+      credit_losses: state.financial.incomeStatement.creditLosses,
+    },
+    latest_3_month_period_gbp: { months: quarter?.months ?? 0, net_income: quarter?.profit ?? 0 },
+    funding_gbp: { customer_deposits: customerDeposits(state), gross_loans: loans },
+    capital_gbp: { cet1: state.financial.capital.cet1, at1: state.financial.capital.at1, tier2: state.financial.capital.tier2 },
+    ratios: { cet1: risk.cet1Ratio, total_capital: risk.totalCapitalRatio, leverage: risk.leverageRatio, lcr: risk.lcr, nsfr: risk.nsfr },
+    compliance: { cet1_breached: state.risk.compliance.cet1Breached, own_funds_breached: state.risk.compliance.ownFundsBreached, leverage_breached: state.risk.compliance.leverageBreached, lcr_breached: state.risk.compliance.lcrBreached, nsfr_breached: state.risk.compliance.nsfrBreached },
+    equity_market: { share_price_gbp: state.equityMarket.sharePrice, market_cap_gbp: state.equityMarket.marketCap, pe_multiple: state.equityMarket.peMultiple },
+    information: 'Compact current-state values. Use get_report(detail=true) or get_help for full player-visible detail.',
+  };
+};
+
+export const listPlayerHelpTopics = (session: PlayerSessionState) =>
+  buildHelpCenterData(session.bankState, session.config).topics.map(({ id, category, title }) => ({ id, category, title }));
 
 export const reportDepartmentForId = (id: string): Department | undefined => ({
   'report.department.customers': 'Customers',

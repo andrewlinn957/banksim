@@ -1,6 +1,6 @@
 # Local Eval Studio Design
 
-**Status:** Approved design, awaiting spec review before implementation planning.
+**Status:** Approved by Andrew on 2026-11-29; first implementation and packaged-CLI pipeline E2E complete. A private Tailscale VPS deployment is now also running; the browser-rendered page and private/public route boundary were verified.
 
 ## Goal
 
@@ -16,7 +16,7 @@ Let an owner define an Eval's prompt and free-form objectives, choose any number
 
 ## Proposed architecture
 
-`banksim-eval studio` starts a local Node.js service bound only to loopback and serves a packaged browser UI. The Studio's local backend calls the remote BankSim admin API to discover scenarios, create one independent run per candidate and issue a run-scoped player credential. It then invokes the existing controlled evaluation runner for each candidate, sequentially. The remote API remains the authoritative simulator; the local app is an owner-side experiment manager, not a second simulation service.
+`banksim-eval studio` starts a Node.js service bound only to loopback and serves a packaged browser UI. By default it is opened locally. It may also be reverse-proxied under a configured path and exact origin on a private Tailscale hub. The Studio backend calls the remote BankSim admin API to discover scenarios, create one independent run per candidate and issue a run-scoped player credential. It then invokes the existing controlled evaluation runner for each candidate, sequentially. The remote API remains the authoritative simulator; the Studio is an owner-side experiment manager, not a second simulation service.
 
 An authenticated same-origin UI API relays operations through the local backend. Admin and provider credentials are read from the local process environment. The browser UI never receives credential values. Each model request receives only the player protocol, the shared Eval prompt/objectives and that run's registered player tools. The admin token, other candidates' credentials, local files and arbitrary network or shell access are not exposed to the model.
 
@@ -47,9 +47,9 @@ The Studio also lists saved local Evals for later inspection/resume. Advanced pr
 
 ## Persistence and security
 
-Eval definitions and run artifacts live in a local owner-only directory with restrictive directory/file permissions. The persisted definition contains secret environment-variable names but never values. The admin token is read from a configured environment variable and is never sent to the browser or model. Provider keys are resolved only in the local backend immediately before provider calls. Per-run player-token values are held in local backend memory only, not written to Eval files. On resume after a Studio restart, the backend lists credentials for that Studio-owned run, revokes its old active player credentials, issues a fresh run-scoped token and resumes with the saved command state. This supports recovery without storing reusable player tokens in plaintext artifacts.
+Eval definitions and run artifacts live in an owner-only directory on the host running the Studio, with restrictive directory/file permissions. The persisted definition contains secret environment-variable names but never values. The admin token is read from a configured environment variable and is never sent to the browser or model. Provider keys are resolved only in the Studio backend immediately before provider calls. Per-run player-token values are held in backend memory only, not written to Eval files. On resume after a Studio restart, the backend lists credentials for that Studio-owned run, revokes its old active player credentials, issues a fresh run-scoped token and resumes with the saved command state. This supports recovery without storing reusable player tokens in plaintext artifacts.
 
-The server binds to `127.0.0.1` by default, validates the Host and Origin on state-changing local routes, and uses a per-launch local session token. It does not expose the Studio or admin API publicly. Remote BankSim access must use HTTPS; deployment-side private access controls remain the operator's responsibility.
+The server binds to `127.0.0.1`, validates the Host and Origin on state-changing routes, and uses a per-launch session token. A reverse-proxy deployment must set an exact allowed browser origin and base path; the proxy must remain private and must strip that prefix before forwarding to the loopback service. Never add the Studio to a public route allowlist. Remote BankSim access must use HTTPS; Tailscale membership and ACLs are the deployment-side access controls.
 
 The Admin token can create runs and credentials, so the Studio must make clear which local environment variable it will use and fail closed if it is missing. Player tokens are unique per candidate run and are not shared between model requests.
 
@@ -79,7 +79,7 @@ All local experiment data is owner-held. The Studio does not upload transcripts 
 
 - Defining a universal model-evaluation outcome or objective formula.
 - Automatic model ranking, reward aggregation, leaderboard or cross-scenario normalization.
-- Multi-user collaboration, remote hosted Studio, public deployment, or cloud storage of Eval files.
+- Multi-user collaboration, public deployment, or cloud storage of Eval files. A private, single-owner VPS deployment is supported when access is restricted to trusted tailnet users.
 - Arbitrary shell, browser, filesystem, database or network tools for the evaluated model.
 - Built-in adapters beyond the current OpenAI-compatible Chat Completions adapter and deterministic mock for this first version.
 - Parallel model execution or repeated-seed statistical aggregation.

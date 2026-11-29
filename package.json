@@ -23,6 +23,7 @@
     "client:build": "npm --prefix evaluation-client run build",
     "client:typecheck": "npm --prefix evaluation-client run typecheck",
     "test:client": "vitest run evaluation-client/test",
+    "test:studio-e2e": "npm run client:build && vitest run evaluation-client/test/studio.e2e.test.ts",
     "test:client:smoke": "npm run server:build && npm run client:build && node scripts/client-clean-smoke.mjs",
     "audit:collect": "node --import tsx scripts/collect-audit.ts",
     "audit:verify": "node --import tsx scripts/verify-audit.ts",
