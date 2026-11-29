@@ -70,6 +70,7 @@ const captureTelemetry = (
 export class StudioOrchestrator {
   private active = new Set<string>();
   private runners = new Map<string, EvaluationRunner>();
+  private stopRequested = new Set<string>();
 
   constructor(private readonly root: string, private readonly adminTokenEnv: string) {}
 
@@ -77,12 +78,19 @@ export class StudioOrchestrator {
 
   stop(id: string): boolean {
     const runner = this.runners.get(id);
-    if (!runner) return false;
-    runner.requestStop();
+    if (runner) {
+      runner.requestStop();
+      return true;
+    }
+    if (!this.active.has(id)) return false;
+    this.stopRequested.add(id);
     return true;
   }
 
-  stopAll(): void { for (const runner of this.runners.values()) runner.requestStop(); }
+  stopAll(): void {
+    for (const id of this.active) this.stopRequested.add(id);
+    for (const runner of this.runners.values()) runner.requestStop();
+  }
 
   async deleteCandidateRun(id: string, candidateId: string): Promise<void> {
     if (this.active.has(id)) throw new Error('Stop the Eval and wait for it to finish before deleting a run');
@@ -98,6 +106,7 @@ export class StudioOrchestrator {
   async run(id: string, resume = false): Promise<void> {
     if (this.active.has(id)) throw new Error('This Eval is already running');
     const stored = loadStoredEval(this.root, id);
+    this.stopRequested.delete(id);
     this.active.add(id);
     try {
       const adminToken = process.env[this.adminTokenEnv];
@@ -121,6 +130,7 @@ export class StudioOrchestrator {
       throw error;
     } finally {
       this.active.delete(id);
+      this.stopRequested.delete(id);
     }
   }
 
@@ -152,6 +162,7 @@ export class StudioOrchestrator {
     updateStoredEval(stored);
 
     for (const [index, candidate] of definition.candidates.entries()) {
+      if (this.stopRequested.has(definition.id)) break;
       let item = manifest.candidates.find((state) => state.candidateId === candidate.id);
       if (!item) {
         item = { candidateId: candidate.id, status: 'pending' };
@@ -189,6 +200,7 @@ export class StudioOrchestrator {
             limits: { maxModelTurns: definition.maxModelTurns, maxToolCalls: definition.maxToolCalls },
           });
           item.runId = created.runId;
+          updateStoredEval(stored);
         }
 
         if (resume && hadExistingRun && item.runId) {
@@ -237,6 +249,7 @@ export class StudioOrchestrator {
           ? await EvaluationRunner.resume(loaded, provider)
           : await EvaluationRunner.start(loaded, provider);
         this.runners.set(definition.id, runner);
+        if (this.stopRequested.has(definition.id)) runner.requestStop();
         item.status = 'running';
         captureTelemetry(item, candidate, runner, definition.maxNoProgressTurns);
         updateStoredEval(stored);

@@ -105,13 +105,14 @@ describe('standalone client contracts', () => {
     expect(terminalTools.some((tool) => ['update_decisions', 'queue_transaction', 'cancel_transaction', 'advance_time'].includes(tool.function.name))).toBe(false);
     const unavailableReport = buildPlayerTools(gameControls, { reports: [{ id: 'report.summary', title: 'Summary', available: true }, { id: 'report.secret', title: 'Unavailable', available: false }] })
       .find((tool) => tool.function.name === 'get_report')!;
-    const availableReportBranches = unavailableReport.function.parameters.anyOf as Array<{ properties: Record<string, JsonObject> }>;
-    expect(availableReportBranches.map((branch) => branch.properties.report_id.const)).toEqual(['report.summary']);
-    const reportBranches = tools.find((tool) => tool.function.name === 'get_report')!.function.parameters.anyOf as Array<{ properties: Record<string, JsonObject> }>;
-    expect(reportBranches.map((branch) => branch.properties.report_id.const)).toEqual(['report.summary', 'report.quote']);
+    const unavailableProperties = unavailableReport.function.parameters.properties as Record<string, JsonObject>;
+    expect((unavailableProperties.report_id as { enum?: unknown[] }).enum).toEqual(['report.summary']);
+    const reportParameters = tools.find((tool) => tool.function.name === 'get_report')!.function.parameters;
+    const reportProperties = reportParameters.properties as Record<string, JsonObject>;
+    expect((reportProperties.report_id as { enum?: unknown[] }).enum).toEqual(['report.summary', 'report.quote']);
   });
 
-  it('uses report-specific query schemas supplied by the shared API registry', () => {
+  it('uses a compact shared query schema for lazy report retrieval', () => {
     const reportTools = buildPlayerTools(controls, { reports: [
       {
         id: 'report.events', title: 'Event log', available: true, queryFields: ['offset', 'limit'],
@@ -122,13 +123,15 @@ describe('standalone client contracts', () => {
       },
       { id: 'report.quote', title: 'Capital quote', available: true, queryFields: [], querySchema: { type: 'object', properties: {}, additionalProperties: false } },
     ] });
-    const parameters = reportTools.find((tool) => tool.function.name === 'get_report')!.function.parameters;
-    const branches = parameters.anyOf as Array<{ properties: Record<string, JsonObject> }>;
-    const events = branches.find((branch) => branch.properties.report_id.const === 'report.events')!;
-    const quote = branches.find((branch) => branch.properties.report_id.const === 'report.quote')!;
-    expect(events.properties.query.properties.offset).toMatchObject({ type: 'integer', maximum: 100_000 });
-    expect(events.properties.query.properties.limit).toMatchObject({ type: 'integer', maximum: 120 });
-    expect(quote.properties).not.toHaveProperty('query');
+    const parameters = reportTools.find((tool) => tool.function.name === 'get_report')!.function.parameters as {
+      properties: { report_id: { enum: string[] }; query: { properties: { offset: JsonObject; limit: JsonObject } }; detail: JsonObject };
+      required: string[];
+    };
+    expect(parameters.properties.report_id.enum).toEqual(['report.events', 'report.quote']);
+    expect(parameters.required).toEqual(['report_id']);
+    expect(parameters.properties.query.properties.offset).toMatchObject({ type: 'integer', minimum: 0 });
+    expect(parameters.properties.query.properties.limit).toMatchObject({ type: 'integer', maximum: 500 });
+    expect(parameters.properties.detail).toMatchObject({ type: 'boolean' });
   });
 
   it('sends only documented Chat Completions fields and records returned tool calls and usage', async () => {
