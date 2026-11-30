@@ -142,4 +142,5 @@ export const publicConfigSnapshot = (config: ClientConfig) => ({
   },
   promptFile: config.promptFile,
   limits: config.limits,
+  toolDefinitionOverrides: config.toolDefinitionOverrides,
 });

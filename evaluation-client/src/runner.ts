@@ -87,6 +87,7 @@ export class EvaluationRunner {
     this.api = new BankSimApiClient(loaded.config.serverUrl, loaded.config.runId, loaded.playerToken, 300_000);
     this.files = files;
     this.state = state;
+    this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(), loaded.config.toolDefinitionOverrides);
   }
 
   static async start(loaded: LoadedConfig, provider: ModelProvider): Promise<EvaluationRunner> {
@@ -116,8 +117,9 @@ export class EvaluationRunner {
     const nextProvider = asRecord(nextConfig.provider);
     if (json(previousConfig.serverUrl) !== json(nextConfig.serverUrl) ||
         json(previousConfig.runId) !== json(nextConfig.runId) ||
-        json(previousProvider) !== json(nextProvider)) {
-      throw new Error('Server, run ID or provider settings differ from the saved attempt; resume with the original settings.');
+        json(previousProvider) !== json(nextProvider) ||
+        json(previousConfig.toolDefinitionOverrides ?? {}) !== json(nextConfig.toolDefinitionOverrides ?? {})) {
+      throw new Error('Server, run ID, provider settings or player-tool definitions differ from the saved attempt; resume with the original settings.');
     }
     const previousLimits = asRecord(previousConfig.limits);
     const nextLimits = asRecord(nextConfig.limits);
@@ -234,7 +236,6 @@ export class EvaluationRunner {
     this.state.latestControls = controls;
     this.state.reportCatalog = reports;
     this.currentOverview = asRecord(overview.agentOverview);
-    this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(controls as never, { reports }), this.loaded.config.toolDefinitionOverrides);
     const openingBriefing = {
       overview: this.currentOverview,
       runStatus: { status: this.state.serverStatus, simulationStep: this.state.simulationStep, monthsRemaining: this.state.monthsRemaining, ...assignedLimits },
@@ -471,7 +472,6 @@ export class EvaluationRunner {
       ? reportData.reports as BootstrapData['reports']
       : [];
     this.state.reportCatalog = reports;
-    this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(controls as never, { reports }), this.loaded.config.toolDefinitionOverrides);
     saveRunState(this.files, this.state);
   }
 
@@ -547,11 +547,11 @@ export class EvaluationRunner {
         this.observe(data); this.currentOverview = asRecord(data.agentOverview);
       });
       case 'get_controls': return this.executeReadTool(toolCallId, name, '/controls', undefined, (data) => {
-        this.state.latestControls = data; this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(data as never, { reports: this.state.reportCatalog ?? [] }), this.loaded.config.toolDefinitionOverrides);
+        this.state.latestControls = data;
       });
       case 'list_reports': return this.executeReadTool(toolCallId, name, '/reports', undefined, (data) => {
         const catalog = Array.isArray(data.reports) ? data.reports as Array<{ id: string; title: string; available: boolean }> : [];
-        this.state.reportCatalog = catalog; this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(asRecord(this.state.latestControls) as never, { reports: catalog }), this.loaded.config.toolDefinitionOverrides);
+        this.state.reportCatalog = catalog;
       });
       case 'list_help_topics': return this.executeReadTool(toolCallId, name, '/help-topics');
       case 'get_report': {

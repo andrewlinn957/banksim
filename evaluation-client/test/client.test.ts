@@ -33,24 +33,15 @@ const controls = {
 };
 
 describe('standalone client contracts', () => {
-  it('registers player-only tools and keeps form drafts separate from queued transactions', () => {
-    const gameControls = {
-      ...controls,
-      controls: [
-        ...controls.controls,
-        { id: 'transaction.capital_markets', area: 'Capital', category: 'one-off-transaction', label: 'Capital markets ticket', description: 'Ticket draft.', guiLocation: 'Capital', units: 'GBP', inputFields: ['instrument', 'amount'], available: true },
-        { id: 'transaction.gilt', area: 'Treasury', category: 'one-off-transaction', label: 'Gilt ticket', description: 'Gilt draft.', guiLocation: 'Treasury', units: 'GBP', inputFields: ['direction', 'amount'], fieldChoices: { giltTradeDirection: ['buy', 'sell'], giltDurationYears: [2, 5, 10] }, available: true },
-        { id: 'transaction.boe_funding', area: 'Treasury', category: 'one-off-transaction', label: 'BoE funding', description: 'Funding draft.', guiLocation: 'Treasury', units: 'GBP', inputFields: ['facility', 'amount'], fieldChoices: { boeFacility: ['STR', 'ILTR'] }, available: true },
-        { id: 'transaction.hedge', area: 'Treasury', category: 'one-off-transaction', label: 'Hedge', description: 'Hedge draft.', guiLocation: 'Treasury', units: 'GBP', inputFields: ['direction', 'notional'], fieldChoices: { hedgeDirection: ['payFixedReceiveFloat', 'receiveFixedPayFloat'], hedgeMaturityMonths: [12, 24, 60] }, available: true },
-      ],
-      queuedTransactions: [],
-    };
-    const tools = buildPlayerTools(gameControls, { reports: [{ id: 'report.summary', title: 'Summary', available: true }, { id: 'report.quote', title: 'Capital-market quote', available: true }] });
+  it('keeps player tool schemas static and delegates live constraints to BankSim', () => {
+    const tools = buildPlayerTools();
+    const laterTools = buildPlayerTools();
+    expect(JSON.stringify(laterTools)).toBe(JSON.stringify(tools));
     const names = tools.map((tool) => tool.function.name);
     expect(names).toEqual(expect.arrayContaining([
       'get_overview', 'get_controls', 'list_reports', 'get_report', 'get_help',
       'get_player_export', 'update_decisions', 'queue_transaction',
-      'set_risk_appetite', 'set_safety_pause', 'advance_time',
+      'cancel_transaction', 'set_risk_appetite', 'set_safety_pause', 'advance_time',
     ]));
     expect(names).not.toContain('preview_next_close');
     expect(names.some((name) => /admin|seed|scenario|rewind|restore|execute_code/i.test(name))).toBe(false);
@@ -61,74 +52,37 @@ describe('standalone client contracts', () => {
     const draftSchemas = updateProperties.drafts.properties as Record<string, JsonObject>;
     expect(draftSchemas).toHaveProperty('capitalMarkets');
     expect(draftSchemas).toHaveProperty('gilt');
-    const capitalVariants = draftSchemas.capitalMarkets.anyOf as Array<{ properties: Record<string, JsonObject> }>;
-    const capitalCet1 = capitalVariants.find((variant) => variant.properties.instrument.anyOf?.some((choice: JsonObject) => choice.const === 'cet1'))!;
-    expect(capitalCet1.properties.area).toMatchObject({ const: 'Capital' });
-    expect(capitalCet1.properties.maxDiscountRatio).toBeDefined();
-    expect(capitalCet1.properties.maxSpreadBps).toBeUndefined();
-    expect(capitalVariants.some((variant) => variant.properties.area.const === 'Treasury' && variant.properties.instrument.anyOf?.some((choice: JsonObject) => choice.const === 'cet1'))).toBe(false);
-    const giltDraft = draftSchemas.gilt.anyOf as Array<{ properties: Record<string, JsonObject> }>;
-    const giltBuy = giltDraft.find((variant) => variant.properties.direction?.enum?.includes('buy'))!;
-    const giltSell = giltDraft.find((variant) => variant.properties.direction?.enum?.includes('sell'))!;
-    expect(giltBuy.properties.tenorMonths).toMatchObject({ enum: [24, 60, 120] });
-    expect(giltBuy.properties.amountGbp.anyOf).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'string', const: '' })]));
-    expect(giltSell.properties.tenorMonths).toBeUndefined();
-    expect(giltSell.properties.amountGbp.anyOf[0]).toMatchObject({ maximum: 250_000 });
-    const boeDraft = draftSchemas.boeFunding.properties as Record<string, JsonObject>;
-    expect(boeDraft.amountGbp.anyOf[0]).toMatchObject({ maximum: 500_000 });
-    const changedGiltChoices = {
-      ...gameControls,
-      controls: gameControls.controls.map((control) => control.id === 'transaction.gilt'
-        ? { ...control, fieldChoices: { giltTradeDirection: ['buy', 'sell'], giltDurationYears: [3, 7] } }
-        : control),
-    };
-    const changedGiltDraft = buildPlayerTools(changedGiltChoices, { reports: [] })
-      .find((tool) => tool.function.name === 'update_decisions')!.function.parameters.properties.drafts.properties.gilt;
-    expect(changedGiltDraft.anyOf[0].properties.tenorMonths).toMatchObject({ enum: [36, 84] });
+    expect(draftSchemas.capitalMarkets.properties).toHaveProperty('maxDiscountRatio');
+    expect(draftSchemas.capitalMarkets.properties).toHaveProperty('maxSpreadBps');
+    const giltDraft = draftSchemas.gilt.properties as Record<string, JsonObject>;
+    expect(giltDraft.amountGbp.anyOf[0]).toMatchObject({ type: 'number' });
+    expect(giltDraft.amountGbp.anyOf[0]).not.toHaveProperty('maximum');
+    expect((draftSchemas.boeFunding.properties as Record<string, JsonObject>).amountGbp.anyOf[0]).not.toHaveProperty('maximum');
 
     const queue = tools.find((tool) => tool.function.name === 'queue_transaction')!.function.parameters;
     expect(queue.required).toEqual(['kind']);
     expect(queue.properties.kind).toMatchObject({ enum: ['capitalMarkets', 'giltTrade', 'boeFunding', 'hedge'] });
     expect(queue.properties).not.toHaveProperty('amountGbp');
-    expect(tools.find((tool) => tool.function.name === 'advance_time')?.function.parameters.properties.months).toMatchObject({ maximum: 4 });
+    expect(tools.find((tool) => tool.function.name === 'advance_time')?.function.parameters.properties.months).not.toHaveProperty('maximum');
     const risk = tools.find((tool) => tool.function.name === 'set_risk_appetite')!.function.parameters;
     const riskSchema = ((risk.properties as Record<string, { anyOf: Array<{ properties: Record<string, JsonObject> }> }>).targets.anyOf[0]);
-    expect(riskSchema.properties.lcr).toMatchObject({ minimum: 1 });
+    expect(riskSchema.properties.cet1).not.toHaveProperty('minimum');
     expect(riskSchema.properties.irrbbEveLimit).toMatchObject({ exclusiveMinimum: 0 });
-
-    const queuedTools = buildPlayerTools({ ...gameControls, queuedTransactions: [{ id: 42, kind: 'giltTrade', label: 'Buy gilts: £1m' }] }, { reports: [] });
-    const cancel = queuedTools.find((tool) => tool.function.name === 'cancel_transaction');
-    expect(cancel?.function.parameters.properties.transaction_id).toMatchObject({ type: 'integer', enum: [42] });
-    expect(queuedTools.find((tool) => tool.function.name === 'queue_transaction')?.function.parameters.properties.kind).toMatchObject({ enum: ['capitalMarkets', 'boeFunding', 'hedge'] });
-
-    const terminalControls = { ...gameControls, controls: gameControls.controls.map((control) => ({ ...control, available: false })) };
-    const terminalTools = buildPlayerTools(terminalControls, { reports: [] });
-    expect(terminalTools.some((tool) => ['update_decisions', 'queue_transaction', 'cancel_transaction', 'advance_time'].includes(tool.function.name))).toBe(false);
-    const unavailableReport = buildPlayerTools(gameControls, { reports: [{ id: 'report.summary', title: 'Summary', available: true }, { id: 'report.secret', title: 'Unavailable', available: false }] })
-      .find((tool) => tool.function.name === 'get_report')!;
-    const unavailableProperties = unavailableReport.function.parameters.properties as Record<string, JsonObject>;
-    expect((unavailableProperties.report_id as { enum?: unknown[] }).enum).toEqual(['report.summary']);
     const reportParameters = tools.find((tool) => tool.function.name === 'get_report')!.function.parameters;
     const reportProperties = reportParameters.properties as Record<string, JsonObject>;
-    expect((reportProperties.report_id as { enum?: unknown[] }).enum).toEqual(['report.summary', 'report.quote']);
+    expect(reportProperties.report_id).toMatchObject({ type: 'string' });
+    expect(reportProperties.report_id).not.toHaveProperty('enum');
+    expect(tools.find((tool) => tool.function.name === 'cancel_transaction')?.function.parameters.properties.transaction_id).not.toHaveProperty('enum');
   });
 
   it('uses a compact shared query schema for lazy report retrieval', () => {
-    const reportTools = buildPlayerTools(controls, { reports: [
-      {
-        id: 'report.events', title: 'Event log', available: true, queryFields: ['offset', 'limit'],
-        querySchema: { type: 'object', properties: {
-          offset: { type: 'integer', minimum: 0, maximum: 100_000 },
-          limit: { type: 'integer', minimum: 1, maximum: 120 },
-        }, additionalProperties: false },
-      },
-      { id: 'report.quote', title: 'Capital quote', available: true, queryFields: [], querySchema: { type: 'object', properties: {}, additionalProperties: false } },
-    ] });
+    const reportTools = buildPlayerTools();
     const parameters = reportTools.find((tool) => tool.function.name === 'get_report')!.function.parameters as {
-      properties: { report_id: { enum: string[] }; query: { properties: { offset: JsonObject; limit: JsonObject } }; detail: JsonObject };
+      properties: { report_id: JsonObject; query: { properties: { offset: JsonObject; limit: JsonObject } }; detail: JsonObject };
       required: string[];
     };
-    expect(parameters.properties.report_id.enum).toEqual(['report.events', 'report.quote']);
+    expect(parameters.properties.report_id).toMatchObject({ type: 'string' });
+    expect(parameters.properties.report_id).not.toHaveProperty('enum');
     expect(parameters.required).toEqual(['report_id']);
     expect(parameters.properties.query.properties.offset).toMatchObject({ type: 'integer', minimum: 0 });
     expect(parameters.properties.query.properties.limit).toMatchObject({ type: 'integer', maximum: 500 });
@@ -146,7 +100,7 @@ describe('standalone client contracts', () => {
     vi.stubGlobal('fetch', fetchMock);
     const provider = new OpenAICompatibleProvider('https://models.example/v1', 'provider-secret');
     const request: ProviderRequest = {
-      model: 'explicit-model', messages: [{ role: 'user', content: 'task' }], tools: buildPlayerTools(controls, { reports: [] }),
+      model: 'explicit-model', messages: [{ role: 'user', content: 'task' }], tools: buildPlayerTools(),
       sampling: { temperature: 0.3, topP: 0.9, seed: 23, requestTimeoutMs: 5000, maxProviderRetries: 2 },
     };
     const response = await provider.complete(request);
@@ -184,7 +138,7 @@ describe('standalone client contracts', () => {
         { role: 'assistant', content: null, tool_calls: [{ id: 'prior-call', type: 'function', function: { name: 'get_overview', arguments: '{}' } }] },
         { role: 'tool', tool_call_id: 'prior-call', name: 'get_overview', content: '{"ok":true}' },
       ],
-      tools: buildPlayerTools(controls, { reports: [] }),
+      tools: buildPlayerTools(),
       sampling: { reasoningEffort: 'none', requestTimeoutMs: 5000, maxProviderRetries: 2 },
     };
     const response = await provider.complete(request);
