@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => ({
     environment: 'node',
     setupFiles: [],
     includeSource: ['src/engine/simulationTestSuite.ts'],
+    pool: 'threads',
     maxWorkers: 1,
   },
 }));
