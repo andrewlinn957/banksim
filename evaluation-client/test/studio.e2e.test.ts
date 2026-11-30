@@ -135,6 +135,12 @@ describe('Local Eval Studio end-to-end', () => {
       expect(candidate.runId).toBeTruthy();
       expect(candidate.result?.terminalReason).toBe('model_finished');
       expect(candidate.result?.scenarioScore).toBeTypeOf('number');
+      expect(candidate.result?.evaluationProvenance).toMatchObject({
+        provider: { name: 'BankSim deterministic mock', api: 'deterministic-script', adapter: 'mock', adapterVersion: '1.0.0' },
+        reasoningEffort: null, contextManagementPolicy: 'manual-transcript-windowed-tool-results-v1',
+        runBudget: { maxModelTurns: 10, maxToolCalls: 20, maxNoProgressTurns: 24 },
+      });
+      expect(candidate.result?.tokenUsage).toMatchObject({ inputTokens: 0, outputTokens: 0 });
       const clientState = JSON.parse(readFileSync(join(candidate.outputDirectory!, 'client-run', candidate.runId!, 'client-state.json'), 'utf8')) as { config: { limits: { maxNoProgressTurns: number } } };
       expect(clientState.config.limits.maxNoProgressTurns).toBe(24);
     }

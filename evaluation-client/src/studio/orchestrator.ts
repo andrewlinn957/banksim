@@ -225,6 +225,7 @@ export class StudioOrchestrator {
           playerTokenEnv: playerEnv,
           provider: {
             adapter: candidate.adapter,
+            ...(candidate.providerName ? { providerName: candidate.providerName } : {}),
             model: candidate.model,
             ...(candidate.baseUrl ? { baseUrl: candidate.baseUrl } : {}),
             ...(candidate.apiKeyEnv ? { apiKeyEnv: candidate.apiKeyEnv } : {}),
@@ -244,7 +245,7 @@ export class StudioOrchestrator {
         };
         savePrivate(configPath, `${JSON.stringify(config, null, 2)}\n`);
         const loaded = loadClientConfig(configPath, process.env);
-        const provider = createProvider({ adapter: loaded.config.provider.adapter, ...(loaded.config.provider.baseUrl ? { baseUrl: loaded.config.provider.baseUrl } : {}), ...(loaded.modelApiKey ? { apiKey: loaded.modelApiKey } : {}) });
+        const provider = createProvider({ adapter: loaded.config.provider.adapter, ...(loaded.config.provider.baseUrl ? { baseUrl: loaded.config.provider.baseUrl } : {}), ...(loaded.modelApiKey ? { apiKey: loaded.modelApiKey } : {}), ...(loaded.config.provider.providerName ? { providerName: loaded.config.provider.providerName } : {}) });
         const runner = resume && hadClientState
           ? await EvaluationRunner.resume(loaded, provider)
           : await EvaluationRunner.start(loaded, provider);
@@ -277,6 +278,8 @@ export class StudioOrchestrator {
           modelTurns: state.modelTurns,
           toolCalls: state.toolCalls,
           returnedModels: state.providerModels,
+          evaluationProvenance: state.evaluationProvenance ?? null,
+          tokenUsage: estimateUsageCost(state.usageRecords, candidate.model),
           scenarioScore,
           usage: estimateUsageCost(state.usageRecords, candidate.model),
         };

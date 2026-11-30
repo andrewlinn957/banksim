@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { ChatMessage, ClientOutcome, FunctionToolDefinition, JsonObject, ProviderRequest, ProviderResponse, ToolCall } from './types.js';
+import type { ChatMessage, ClientOutcome, EvaluationProvenance, FunctionToolDefinition, JsonObject, ProviderRequest, ProviderResponse, ToolCall } from './types.js';
 
 export interface TranscriptGap {
   code: string;
@@ -57,6 +57,7 @@ export interface ClientRunState {
   monthsRemaining: number | null;
   assignedLimits?: { maxModelTurns: number; maxToolCalls: number };
   config: Record<string, unknown>;
+  evaluationProvenance?: EvaluationProvenance;
   prompt: { text: string; bytesBase64: string; sha256: string };
   systemInstructionVersion: string;
   messages: ChatMessage[];
@@ -137,6 +138,7 @@ export const saveRunState = (files: RunFiles, state: ClientRunState): void => {
     transcriptGaps: state.transcriptGaps,
     prompt: { sha256: state.prompt.sha256, text: state.prompt.text, bytesBase64: state.prompt.bytesBase64 },
     config: state.config,
+    evaluationProvenance: state.evaluationProvenance ?? null,
     startedAt: state.startedAt,
     endedAt: state.endedAt ?? null,
     outcome: state.outcome ?? null,

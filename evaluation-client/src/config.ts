@@ -65,6 +65,7 @@ export const parseClientConfig = (value: unknown): ClientConfig => {
     maxProviderRetries: retries,
     ...validateSampling(providerRaw),
   };
+  if (providerRaw.providerName !== undefined) provider.providerName = requireText(providerRaw.providerName, 'provider.providerName');
   if (adapter === 'openai-compatible' || adapter === 'openai-responses') {
     provider.baseUrl = validateHttpUrl(requireText(providerRaw.baseUrl, 'provider.baseUrl'), 'provider.baseUrl');
     if (providerRaw.apiKeyEnv !== undefined) provider.apiKeyEnv = requireText(providerRaw.apiKeyEnv, 'provider.apiKeyEnv');
@@ -130,6 +131,7 @@ export const publicConfigSnapshot = (config: ClientConfig) => ({
   playerTokenEnv: config.playerTokenEnv,
   provider: {
     adapter: config.provider.adapter,
+    ...(config.provider.providerName ? { providerName: config.provider.providerName } : {}),
     ...(config.provider.baseUrl ? { baseUrl: config.provider.baseUrl } : {}),
     ...(config.provider.apiKeyEnv ? { apiKeyEnv: config.provider.apiKeyEnv } : {}),
     model: config.provider.model,

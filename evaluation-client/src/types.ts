@@ -41,6 +41,22 @@ export interface ProviderRequest {
   sampling: SamplingSettings;
 }
 
+export interface ProviderAdapterInfo {
+  name: string;
+  api: string;
+  adapter: string;
+  adapterVersion: string;
+}
+
+export interface EvaluationProvenance {
+  provider: ProviderAdapterInfo;
+  model: string;
+  reasoningEffort: SamplingSettings['reasoningEffort'] | null;
+  contextManagementPolicy: string;
+  runBudget: RunLimits;
+  tokenBudget: { enforced: boolean; maxInputTokens: number | null; maxOutputTokens: number | null; maxTotalTokens: number | null };
+}
+
 export interface ProviderResponse {
   id: string;
   requestedModel: string;
@@ -55,7 +71,7 @@ export interface ProviderResponse {
 }
 
 export interface ModelProvider {
-  readonly adapter: string;
+  readonly info: ProviderAdapterInfo;
   complete(request: ProviderRequest): Promise<ProviderResponse>;
 }
 
@@ -67,6 +83,7 @@ export interface RunLimits {
 
 export interface ProviderConfig {
   adapter: 'openai-compatible' | 'openai-responses' | 'mock';
+  providerName?: string;
   baseUrl?: string;
   apiKeyEnv?: string;
   model: string;

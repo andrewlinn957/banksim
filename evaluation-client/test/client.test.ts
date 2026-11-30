@@ -99,6 +99,7 @@ describe('standalone client contracts', () => {
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
     vi.stubGlobal('fetch', fetchMock);
     const provider = new OpenAICompatibleProvider('https://models.example/v1', 'provider-secret');
+    expect(provider.info).toEqual({ name: 'models.example', api: 'chat-completions-compatible', adapter: 'openai-compatible', adapterVersion: '1.0.0' });
     const request: ProviderRequest = {
       model: 'explicit-model', messages: [{ role: 'user', content: 'task' }], tools: buildPlayerTools(),
       sampling: { temperature: 0.3, topP: 0.9, seed: 23, requestTimeoutMs: 5000, maxProviderRetries: 2 },
@@ -207,6 +208,9 @@ describe('standalone client contracts', () => {
       const loaded = loadClientConfig(configPath, { BANKSIM_PLAYER_TOKEN: 'player-token', OPENAI_API_KEY: 'model-key' });
       expect(loaded.config.provider).toMatchObject({ adapter: 'openai-responses', model: 'gpt-6-luna', reasoningEffort: 'low' });
       expect(publicConfigSnapshot(loaded.config).provider).toMatchObject({ adapter: 'openai-responses' });
+      expect(new OpenAIResponsesProvider('https://api.openai.com/v1', 'model-key').info).toEqual({
+        name: 'OpenAI', api: 'responses', adapter: 'openai-responses', adapterVersion: '1.0.0',
+      });
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -241,12 +245,20 @@ describe('standalone client contracts', () => {
       const started = readFileSync(runner.files.transcriptFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
         .find((event) => event.type === 'client_run_started');
       expect(started).toMatchObject({ toolContractVersion: 'banksim-player-tools-test-v2', reportContractVersion: 'banksim-player-reports-test-v3' });
+      expect(started.evaluationProvenance).toMatchObject({
+        provider: { name: 'BankSim deterministic mock', api: 'deterministic-script', adapter: 'mock', adapterVersion: '1.0.0' },
+        model: 'mock-contract-v1', reasoningEffort: null,
+        contextManagementPolicy: 'manual-transcript-windowed-tool-results-v1',
+        runBudget: { maxModelTurns: 10, maxToolCalls: 20, maxNoProgressTurns: 12 },
+        tokenBudget: { enforced: false, maxInputTokens: null, maxOutputTokens: null, maxTotalTokens: null },
+      });
       expect(started.toolDefinitions).toEqual(expect.arrayContaining([
         expect.objectContaining({ function: expect.objectContaining({ name: 'get_overview' }) }),
         expect.objectContaining({ function: expect.objectContaining({ name: 'update_decisions' }) }),
       ]));
       const summary = JSON.parse(readFileSync(join(runner.files.directory, 'client-run.json'), 'utf8'));
       expect(summary).toMatchObject({ toolContractVersion: 'banksim-player-tools-test-v2', reportContractVersion: 'banksim-player-reports-test-v3' });
+      expect(summary.evaluationProvenance).toEqual(started.evaluationProvenance);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -272,7 +284,7 @@ describe('standalone client contracts', () => {
       writeFileSync(promptPath, prompt, 'utf8');
       const config = {
         serverUrl: 'https://banksim.example', runId: 'run-one', playerTokenEnv: 'BANKSIM_PLAYER_TOKEN',
-        provider: { adapter: 'openai-compatible', baseUrl: 'https://provider.example/v1', apiKeyEnv: 'MODEL_API_KEY', model: 'model-explicit', seed: 5 },
+        provider: { adapter: 'openai-compatible', providerName: 'Example Provider', baseUrl: 'https://provider.example/v1', apiKeyEnv: 'MODEL_API_KEY', model: 'model-explicit', seed: 5 },
         promptFile: './prompt.md', outputDirectory: './results',
       };
       writeFileSync(configPath, JSON.stringify(config));
@@ -285,6 +297,7 @@ describe('standalone client contracts', () => {
       expect(saved).not.toContain('player-secret');
       expect(saved).not.toContain('model-secret');
       expect(saved).toContain('MODEL_API_KEY');
+      expect(saved).toContain('Example Provider');
       expect(() => parseClientConfig({ ...config, serverUrl: 'https://user:secret@banksim.example' })).toThrow(/credentials/);
       expect(() => parseClientConfig({ ...config, serverUrl: 'http://banksim.example' })).toThrow(/HTTPS/);
       expect(parseClientConfig({ ...config, serverUrl: 'http://127.0.0.1:3000' }).serverUrl).toBe('http://127.0.0.1:3000');
