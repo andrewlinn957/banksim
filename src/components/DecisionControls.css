@@ -22,10 +22,4 @@
 .transaction-receipt{margin:.75rem 0;padding:.7rem;border:1px solid var(--line,#d8d1c6);border-radius:8px}
 .transaction-receipt summary{cursor:pointer;font-weight:650}
 .policy-save-note{display:block;color:var(--muted,#6e6a63);padding:.5rem 0}
-.forecast-commercial-impact{margin-top:.75rem;padding:.75rem;background:var(--bg-3,#f5f2ec);border-radius:8px}
-.forecast-commercial-impact>strong{font-size:.85rem}
-.forecast-commercial-impact dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem;margin:.5rem 0 0}
-.forecast-commercial-impact dl>div{display:grid;grid-template-columns:1fr auto;gap:.4rem}
-.forecast-commercial-impact dt{color:var(--muted,#6e6a63);font-size:.82rem}
-.forecast-commercial-impact dd{margin:0;font-size:.9rem;font-variant-numeric:tabular-nums}
 @media(max-width:850px){.decision-product-grid{grid-template-columns:1fr}.mortgage-structure-controls{grid-template-columns:1fr 1fr}}

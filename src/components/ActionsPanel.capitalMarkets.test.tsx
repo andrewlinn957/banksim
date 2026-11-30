@@ -112,14 +112,11 @@ describe('capital-markets transaction ticket', () => {
     expect(markup).not.toContain('Cancel queued transactions');
   });
 
-  it('only shows quantified plan impact when supplied', () => {
+  it('does not show a one-month next-close forecast in the capital markets ticket', () => {
     const state=form({capitalMarketsInstrument:'cet1',capitalMarketsTargetAmount:'100m'});
     const quote=buildPlayerCapitalMarketsQuote(initialState,baseConfig,{instrument:'cet1',targetAmount:100e6,maxDiscount:.15});
     const withoutPlan=renderToStaticMarkup(<ActionsPanel department="Capital" state={state} onChange={()=>{}} capitalMarketsQuote={quote}/>);
-    const withPlan=renderToStaticMarkup(<ActionsPanel department="Capital" state={state} onChange={()=>{}} capitalMarketsQuote={quote} capitalMarketsPlanImpact={{cet1Before:.13,cet1After:.145,epsBefore:.08,epsAfter:.075}}/>);
     expect(withoutPlan).not.toContain('Three-Year Plan impact');
-    expect(withPlan).toContain('Three-Year Plan impact');
-    expect(withPlan).toContain('13.00% → 14.50%');
-    expect(withPlan).toContain('8.0p → 7.5p');
+    expect(withoutPlan).not.toContain('One-month preview');
   });
 });

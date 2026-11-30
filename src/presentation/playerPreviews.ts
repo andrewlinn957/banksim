@@ -11,7 +11,7 @@ export interface DepartmentPreviewMetric {
   after: string;
 }
 
-/** The fields the GUI actually displays from its private full-state next-close preview. */
+/** The retained display projection for the internal full-state next-close forecast. */
 export interface DepartmentPreview {
   projectedBreach: boolean;
   ratios: Array<{ label: 'CET1' | 'Leverage' | 'LCR' | 'NSFR'; before: string; after: string }>;
@@ -33,8 +33,8 @@ const moneyMillions = (value: number): string =>
   `${value < 0 ? '−' : ''}£${(Math.abs(value) / 1e6).toFixed(1)}m`;
 
 /**
- * Project the GUI's next-close preview into the exact values it renders. The API must use this
- * instead of returning the baseline/stressed BankState objects produced by SimulationController.
+ * Retained display projection for the internal next-close forecast implementation. Do not expose
+ * the baseline/stressed BankState objects produced by SimulationController to player or Eval APIs.
  */
 export const buildDepartmentPreview = (
   department: Department,

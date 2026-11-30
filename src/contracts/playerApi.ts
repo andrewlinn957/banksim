@@ -68,9 +68,6 @@ const reportQueryField = (field: PlayerReportQueryField, maxPageSize: number) =>
   switch (field) {
     case 'offset': return Type.Optional(Type.Integer({ minimum: 0, maximum: 100000, description: 'History page offset.' }));
     case 'limit': return Type.Optional(Type.Integer({ minimum: 1, maximum: Math.min(500, maxPageSize), description: 'History page size.' }));
-    case 'department': return Type.Optional(Type.Union([
-      Type.Literal('Customers'), Type.Literal('Lending'), Type.Literal('Capital'), Type.Literal('Treasury'),
-    ], { description: 'GUI management area.' }));
     case 'unit': return Type.Optional(Type.Union([
       Type.Literal('ratio'), Type.Literal('money'), Type.Literal('headroom'),
     ], { description: 'History series display unit.' }));
@@ -96,12 +93,8 @@ export const playerReportQuerySchemaFor = (fields: readonly PlayerReportQueryFie
 );
 
 export const PlayerReportQuery = playerReportQuerySchemaFor([
-  'offset', 'limit', 'department', 'unit', 'selected', 'years', 'periodMonths', 'portfolio',
+  'offset', 'limit', 'unit', 'selected', 'years', 'periodMonths', 'portfolio',
 ]);
-
-export const PlayerPreviewBody = Type.Object({
-  department: Type.Optional(Type.Union([Type.Literal('Customers'), Type.Literal('Lending'), Type.Literal('Capital'), Type.Literal('Treasury')])),
-}, { additionalProperties: false });
 
 export const HelpTopicParams = Type.Object({ runId: Type.String({ minLength: 1, maxLength: 128 }), topicId: Type.String({ minLength: 1, maxLength: 128 }) }, { additionalProperties: false });
 export const CommandStatusParams = Type.Object({ runId: Type.String({ minLength: 1, maxLength: 128 }), commandId: Type.String({ minLength: 1, maxLength: 128 }) }, { additionalProperties: false });

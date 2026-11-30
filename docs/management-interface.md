@@ -10,7 +10,7 @@ The player sets a policy, watches it develop, and intervenes when a constraint n
 - Reports are explicitly named as reports. The loan report offers a separate “Manage lending” link that opens the real lending controls. Performance history and optional first-year challenges live in Reports.
 - The time console has a horizon selector and Run/Pause. Game settings contain speed, safety interruptions, save, restart and tutorial. Auto is a sequence of monthly steps and can continue while a department remains visible. Opening a department or editing its policy pauses time; the player can restart to watch the results.
 - Pricing, underwriting and payout policies persist. Debt, equity and swap transactions execute once and clear. Each department can cancel its own queued transactions. Hedging and department-head advice are disclosed on demand.
-- The next-close estimate includes all policies and queued orders; it is explicitly not an isolated department effect. Expensive previews are skipped during playback.
+- Department workspaces show current operating figures and decision controls; outcomes become visible through actual monthly closes and later reporting.
 - Safety interruption remains on by default. Failure always stops playback. Attention notices route to the responsible capital or treasury department.
 - The first-year challenges remain optional records and do not end the career. Partial reporting periods state how many months have closed.
 

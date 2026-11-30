@@ -1,16 +1,19 @@
 import type { FunctionToolDefinition, JsonObject, ToolDefinitionOverrides } from './types.js';
 
 export const PLAYER_TOOL_NAMES = [
-  'get_overview', 'get_controls', 'list_reports', 'get_report', 'list_help_topics', 'get_help', 'preview_next_close', 'get_player_export',
+  'get_overview', 'get_controls', 'list_reports', 'get_report', 'list_help_topics', 'get_help', 'get_player_export',
   'update_decisions', 'queue_transaction', 'cancel_transaction', 'set_risk_appetite', 'set_safety_pause', 'advance_time',
 ] as const;
 const playerToolNameSet = new Set<string>(PLAYER_TOOL_NAMES);
+const retiredPlayerToolNames = new Set<string>(['preview_next_close']);
 
 export const parseToolDefinitionOverrides = (value: unknown): ToolDefinitionOverrides => {
   if (value === undefined || value === null) return {};
   if (typeof value !== 'object' || Array.isArray(value)) throw new Error('Tool-definition overrides must be an object keyed by BankSim player-tool name');
   const result: ToolDefinitionOverrides = {};
   for (const [name, raw] of Object.entries(value)) {
+    // Ignore persisted overrides for the retired preview tool without re-exposing it.
+    if (retiredPlayerToolNames.has(name)) continue;
     if (!playerToolNameSet.has(name)) throw new Error(`Tool-definition override ${name} is not a BankSim player tool`);
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Tool-definition override ${name} must be an object`);
     const item = raw as Record<string, unknown>;
@@ -278,9 +281,6 @@ export const buildPlayerTools = (controls: ControlsResponse, reportCatalog: Repo
     ...(reportIds.length > 0 ? [functionTool('get_report', 'Read a player-visible report. Default is compact; set detail=true for the complete human-equivalent report.', reportToolParameters)] : []),
     functionTool('list_help_topics', 'List help topic IDs and titles; fetch only a needed topic with get_help.', objectSchema({})),
     functionTool('get_help', 'Read one complete player help topic by ID.', objectSchema({ topic_id: stringSchema('Topic ID from list_help_topics.') }, ['topic_id'])),
-    functionTool('preview_next_close', 'Request the GUI-equivalent next-close preview for a management area. This does not change the simulation.', objectSchema({
-      department: stringSchema('Management area from the shared player control registry.', departments),
-    }, ['department'])),
     functionTool('get_player_export', 'Read the existing player-accessible BankSim run extract. This is not the private administrator audit bundle.', objectSchema({})),
   ];
 

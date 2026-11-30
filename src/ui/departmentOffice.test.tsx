@@ -12,7 +12,7 @@ const form:ActionFormState={
  dividendPayoutRatio:'30%',at1CouponMode:'auto',giltTradeDirection:'buy',giltTradeAmount:'250m',giltDurationYears:'5',boeFacility:'none',boeFundingAmount:'',hedgeDirection:'none',hedgeNotional:'',hedgeFixedRate:'',hedgeMaturityMonths:'24'
 };
 const noop=()=>{};
-const props={state:initialState,history:[initialState],form,errors:{},hasErrors:false,onChange:noop,onReport:noop,onHelp:noop,estimate:null};
+const props={state:initialState,history:[initialState],form,errors:{},hasErrors:false,onChange:noop,onReport:noop,onHelp:noop};
 
 const findButton=(node:ReactNode,text:string):ReactElement|null=>{
  if(!node||typeof node==='string'||typeof node==='number'||typeof node==='boolean')return null;
@@ -50,16 +50,9 @@ describe('Department decision destinations',()=>{
   expect(html).toContain('Gilt transaction');expect(html).toContain('Buy gilts');expect(html).toContain('Sell gilts');
   expect(html).toContain('Gilt trade amount (£)');expect(html).toContain('Yield:');
  });
- it('renders the one-month forecast from the projected bank state',()=>{
-  const estimate=structuredClone(initialState);
-  estimate.risk.riskMetrics.cet1Ratio=.14;
-  estimate.risk.riskMetrics.lcr=1.92;
-  estimate.risk.riskMetrics.nsfr=1.43;
-  const html=renderToStaticMarkup(<DepartmentOffice department="Customers" state={initialState} history={[initialState]} form={form} errors={{}} hasErrors={false} onChange={noop} onReport={noop} onHelp={noop} estimate={estimate}/>);
-  expect(html).toContain('Next close');
-  expect(html).toContain('No breach projected');
-  expect(html).toContain('14.00%');
-  expect(html).toContain('192.00%');
-  expect(html).toContain('143.00%');
+ it('does not render the next-close estimate in a department workspace',()=>{
+  const html=renderToStaticMarkup(<DepartmentOffice department="Customers" {...props}/>);
+  expect(html).not.toContain('Next close');
+  expect(html).not.toContain('No breach projected');
  });
 });

@@ -26,7 +26,6 @@ import { rwaDashboardData } from '../presentation/reports/rwa';
 import { buildLoanPortfolioReportData, EMPTY_LOAN_COHORT_FILTERS, EMPTY_LOAN_SUMMARY_FILTERS, filterLoanCohorts, filterLoanProducts, LOAN_REPORT_PORTFOLIOS, sortLoanCohorts, sortLoanProducts } from '../presentation/reports/loans';
 import { buildDraftTransactionLabels, buildPendingActionLabels, parseActionFormInputs } from './playerControls';
 import { buildPlayerRunExtract } from './playerExport';
-import { buildPlayerNextClosePreview } from './playerPreview';
 import type { PlayerSessionState } from './playerSession';
 import type { SimulationController } from './simulationController';
 import { getCapitalMarketsInstrument } from '../capitalMarkets/catalogue';
@@ -170,11 +169,6 @@ export const buildPlayerReport = (
     }
     case 'report.help':
       return { reportId, data: buildHelpCenterData(state, config) };
-    case 'report.preview': {
-      const result = buildPlayerNextClosePreview(session, controller, query.department ?? 'Customers');
-      if (result.accepted === false) return { reportId, data: { available: false, issues: result.issues } };
-      return { reportId, data: { available: true, ...result } };
-    }
     case 'report.player_export':
       return { reportId, data: buildPlayerRunExtract({ bankState: state, stateHistory: history, simConfig: config, timeline: session.timeline, events: session.eventLog }) };
     case 'report.past_games': {

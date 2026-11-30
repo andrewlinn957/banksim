@@ -15,10 +15,8 @@ import {
   BalanceSheetSide,
 } from './domain/enums';
 import RiskDashboard from './components/RiskDashboard';
-import type { ActionFormState, StepPreview } from './application/playerControls';
-import type { CapitalMarketsPlanImpact } from './presentation/quotes';
+import type { ActionFormState } from './application/playerControls';
 import { buildDraftTransactionLabels, parseActionFormInputs } from './application/playerControls';
-import { calculatePlayerNextCloseForecast } from './application/playerPreview';
 import { clearOneOffTransactions, createActionFormState } from './application/actionFormState';
 import { useSimulationClock } from './ui/useSimulationClock';
 import { prepareScenarioSession } from './application/scenarioSession';
@@ -202,36 +200,6 @@ const App = () => {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
-
-  const preview = useMemo<StepPreview | null>(() => {
-    if (parsedActionForm.hasErrors || clockRunning || !(isActionsOpen && activeTab==='Boardroom')) return null;
-    const forecast = calculatePlayerNextCloseForecast({
-      actionForm,
-      capitalMarketsDraftArea,
-      queuedTransactions,
-      pendingRiskAppetite,
-      scenarioId: activeScenarioId,
-      bankState,
-      stateHistory,
-    }, controller);
-    if (!forecast.accepted) return null;
-    return {
-      baseline: forecast.baseline,
-      stressed: forecast.stressed,
-      breachProbability: forecast.breachProbability,
-      pathCount: forecast.pathCount,
-      deltas: forecast.deltas,
-    };
-  }, [activeScenarioId, actionForm, bankState, parsedActionForm, simConfig, isActionsOpen, activeTab, clockRunning, pendingRiskAppetite, capitalMarketsDraftArea, stateHistory, controller]);
-  const capitalMarketsPlanImpact = useMemo<CapitalMarketsPlanImpact | undefined>(() => {
-    if(!bankState.threeYearPlan?.enabled||actionForm.capitalMarketsInstrument==='none'||!preview?.baseline) return undefined;
-    return {
-      cet1Before:bankState.risk.riskMetrics.cet1Ratio,
-      cet1After:preview.baseline.risk.riskMetrics.cet1Ratio,
-      epsBefore:bankState.equityMarket.epsTtm,
-      epsAfter:preview.baseline.equityMarket.epsTtm,
-    };
-  },[actionForm.capitalMarketsInstrument,bankState,preview]);
 
   const recommendations = useMemo(() => {
     return controller.recommend(bankState);
@@ -436,7 +404,7 @@ const App = () => {
 
 
       {activeTab === 'Boardroom' && <Boardroom attribution={lastAttribution} pendingActions={pendingActions} draftTransactions={draftTransactions} state={bankState} history={stateHistory} department={isActionsOpen?activeDepartment:null} hasErrors={parsedActionForm.hasErrors} onDepartment={openDepartment} onRisk={()=>openReport('Regulatory')} onClose={()=>setIsActionsOpen(false)} >
-        <DepartmentOffice department={activeDepartment} state={bankState} history={stateHistory} form={actionForm} errors={parsedActionForm.errors} hasErrors={parsedActionForm.hasErrors} onChange={next=>{pauseClock();if(next.capitalMarketsInstrument==='none')setCapitalMarketsDraftArea(null);else if(actionForm.capitalMarketsInstrument==='none'&&(activeDepartment==='Capital'||activeDepartment==='Treasury'))setCapitalMarketsDraftArea(activeDepartment);setActionForm(next);setSessionRevision((revision)=>revision+1);}} onReport={openReport} onHelp={openHelpSection} estimate={preview?.baseline??null} capitalMarketsQuote={capitalMarketsQuote} capitalMarketsPlanImpact={capitalMarketsPlanImpact} queuedTransactions={transactionSummaries} onQueueTransaction={queueTransaction} onCancelQueuedTransaction={cancelQueuedTransaction}/>
+        <DepartmentOffice department={activeDepartment} state={bankState} history={stateHistory} form={actionForm} errors={parsedActionForm.errors} hasErrors={parsedActionForm.hasErrors} onChange={next=>{pauseClock();if(next.capitalMarketsInstrument==='none')setCapitalMarketsDraftArea(null);else if(actionForm.capitalMarketsInstrument==='none'&&(activeDepartment==='Capital'||activeDepartment==='Treasury'))setCapitalMarketsDraftArea(activeDepartment);setActionForm(next);setSessionRevision((revision)=>revision+1);}} onReport={openReport} onHelp={openHelpSection} capitalMarketsQuote={capitalMarketsQuote} queuedTransactions={transactionSummaries} onQueueTransaction={queueTransaction} onCancelQueuedTransaction={cancelQueuedTransaction}/>
         {activeDepartment==='Capital'&&<details className="department-advanced risk-appetite-disclosure"><summary>Board risk appetite</summary><RiskAppetiteEditor state={bankState} config={simConfig} pending={pendingRiskAppetite} onQueue={t=>{pauseClock();setPendingRiskAppetite(t);setSessionRevision((revision)=>revision+1);}}/></details>}
       </Boardroom>}
       {activeTab === 'Performance' && <PerformanceReport history={stateHistory}/>}

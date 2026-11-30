@@ -983,22 +983,6 @@
       "status": "shared-builder-and-player-api"
     },
     {
-      "id": "report.preview",
-      "title": "Next-close preview",
-      "gui": "Management areas / Next close",
-      "availability": "valid-draft",
-      "operation": "POST /api/v1/runs/{runId}/preview",
-      "source": [
-        "src/presentation/playerPreviews.ts"
-      ],
-      "precision": "Use the shared presentation builder; preserve GUI labels, units, history and displayed precision.",
-      "note": "Returns only fields displayed by the GUI next-close preview.",
-      "status": "shared-builder-and-player-api",
-      "queryFields": [
-        "department"
-      ]
-    },
-    {
       "id": "report.player_export",
       "title": "Player run extract",
       "gui": "Masthead / Export run",
@@ -1112,14 +1096,6 @@
       "operation": "GET /api/v1/runs/{runId}/help/{topicId}",
       "source": [
         "src/presentation/help.ts"
-      ]
-    },
-    {
-      "id": "preview",
-      "operation": "POST /api/v1/runs/{runId}/preview",
-      "source": [
-        "src/application/playerPreview.ts",
-        "src/presentation/playerPreviews.ts"
       ]
     },
     {

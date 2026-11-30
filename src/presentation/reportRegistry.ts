@@ -9,7 +9,7 @@ export interface PlayerReportDefinition {
 }
 
 /** Bounded, GUI-supported query dimensions surfaced by the player API and client tools. */
-export type PlayerReportQueryField = 'offset' | 'limit' | 'department' | 'unit' | 'selected' | 'years' | 'periodMonths' | 'portfolio';
+export type PlayerReportQueryField = 'offset' | 'limit' | 'unit' | 'selected' | 'years' | 'periodMonths' | 'portfolio';
 
 /** Stable discovery IDs for the GUI surfaces that the player API must expose. */
 export const PLAYER_REPORT_REGISTRY: readonly PlayerReportDefinition[] = [
@@ -36,7 +36,6 @@ export const PLAYER_REPORT_REGISTRY: readonly PlayerReportDefinition[] = [
   { id: 'report.scenario', title: 'Scenario briefing and progress', guiLocation: 'Scenarios', source: ['src/presentation/reports/scenario.ts', 'src/game/scenarioBriefing.ts', 'src/game/scenarioDebrief.ts'], availability: 'scenario', presentation: 'shared-builder' },
   { id: 'report.three_year_plan', title: 'Three-Year Plan mandate', guiLocation: 'Boardroom / Three-Year Plan', source: ['src/presentation/reports/threeYearPlan.ts', 'src/engine/threeYearPlan.ts', 'src/engine/threeYearPlanMetrics.ts'], availability: 'three-year-plan', presentation: 'shared-builder' },
   { id: 'report.help', title: 'Help', guiLocation: 'Help', source: ['src/presentation/help.ts'], availability: 'always', presentation: 'shared-builder' },
-  { id: 'report.preview', title: 'Next-close preview', guiLocation: 'Management areas / Next close', source: ['src/presentation/playerPreviews.ts'], availability: 'valid-draft', presentation: 'shared-builder', queryFields: ['department'] },
   { id: 'report.player_export', title: 'Player run extract', guiLocation: 'Masthead / Export run', source: ['src/application/playerExport.ts'], availability: 'active-run', presentation: 'shared-builder' },
   { id: 'report.past_games', title: 'Past games', guiLocation: 'Past games', source: ['src/ui/useRunSession.ts'], availability: 'history', presentation: 'session-data', queryFields: ['offset', 'limit'] },
   { id: 'report.quote', title: 'Capital-market quote', guiLocation: 'Finance & Capital / Treasury ticket', source: ['src/presentation/quotes.ts'], availability: 'valid-draft', presentation: 'shared-builder' },

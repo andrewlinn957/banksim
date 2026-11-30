@@ -189,13 +189,8 @@ describe('persistent BankSim API service', () => {
     const overview = await f.app.inject({ method: 'GET', url: `/api/v1/runs/${run.runId}/overview`, headers: auth(token) });
     expect(overview.json().evaluationLimits).toEqual({ maxModelTurns: 1000, maxToolCalls: 5000 });
 
-    const beforePreview = f.store.getSession(run.runId)!;
-    const preview = await f.app.inject({ method: 'POST', url: `/api/v1/runs/${run.runId}/preview`, headers: auth(token), payload: { department: 'Customers' } });
-    expect(preview.statusCode).toBe(200);
-    expect(preview.json().preview).toBeDefined();
-    expect(preview.body).not.toContain('macroModel');
-    expect(hashBankState(f.store.getSession(run.runId)!.bankState)).toBe(hashBankState(beforePreview.bankState));
-    expect(f.store.getSession(run.runId)?.revision).toBe(beforePreview.revision);
+    const retiredPreview = await f.app.inject({ method: 'POST', url: `/api/v1/runs/${run.runId}/preview`, headers: auth(token), payload: {} });
+    expect(retiredPreview.statusCode).toBe(404);
 
     const controls = await f.app.inject({ method: 'GET', url: `/api/v1/runs/${run.runId}/controls`, headers: auth(token) });
     expect(controls.statusCode).toBe(200);
@@ -305,8 +300,7 @@ describe('persistent BankSim API service', () => {
     const help = await f.app.inject({ method: 'GET', url: `/api/v1/runs/${run.runId}/reports/report.help`, headers: auth(token) });
     const firstTopicId = (help.json() as { data: { topics: Array<{ id: string }> } }).data.topics[0].id;
     const helpTopic = await f.app.inject({ method: 'GET', url: `/api/v1/runs/${run.runId}/help/${firstTopicId}`, headers: auth(token) });
-    const preview = await f.app.inject({ method: 'POST', url: `/api/v1/runs/${run.runId}/preview`, headers: auth(token), payload: {} });
-    const playerResponses = [...fixedResponses, ...reportResponses, helpTopic, preview];
+    const playerResponses = [...fixedResponses, ...reportResponses, helpTopic];
     for (const response of playerResponses) {
       expect(response.statusCode).toBe(200);
       expect(response.body).not.toContain('BANKSIM-PRIVATE-MARKER-98e1');
