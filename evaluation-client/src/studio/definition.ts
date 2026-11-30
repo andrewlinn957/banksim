@@ -26,6 +26,7 @@ const candidate = (raw: unknown, index: number): StudioCandidate => {
     adapter: item.adapter,
     model: text(item.model, `Candidate ${index + 1} model`, 256),
   };
+  if (item.providerName !== undefined) output.providerName = text(item.providerName, `Candidate ${index + 1} providerName`, 120);
   if (item.adapter === 'openai-compatible' || item.adapter === 'openai-responses') {
     output.baseUrl = url(item.baseUrl, `Candidate ${index + 1} baseUrl`, true);
     const apiKeyEnv = text(item.apiKeyEnv, `Candidate ${index + 1} apiKeyEnv`, 128);

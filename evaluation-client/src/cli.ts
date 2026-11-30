@@ -65,7 +65,7 @@ const execute = async (command: string, configPath: string): Promise<number> => 
   const loaded = loadClientConfig(configPath, process.env, { requireModelApiKey: command !== 'collect' });
   if (command === 'collect') {
     const runner = EvaluationRunner.attach(loaded, {
-      adapter: 'offline-export-collector',
+      info: { name: loaded.config.provider.providerName ?? 'configured provider', api: 'offline-export-collector', adapter: 'offline-export-collector', adapterVersion: '1.0.0' },
       complete: async () => { throw new Error('Provider must not be called for export collection'); },
     }, { verifyPrompt: false });
     await runner.collectPlayerExport();
@@ -78,6 +78,7 @@ const execute = async (command: string, configPath: string): Promise<number> => 
     adapter: loaded.config.provider.adapter,
     ...(loaded.config.provider.baseUrl ? { baseUrl: loaded.config.provider.baseUrl } : {}),
     ...(loaded.modelApiKey ? { apiKey: loaded.modelApiKey } : {}),
+    ...(loaded.config.provider.providerName ? { providerName: loaded.config.provider.providerName } : {}),
   });
 
   const runner = command === 'resume'

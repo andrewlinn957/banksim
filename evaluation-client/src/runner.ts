@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { LoadedConfig, ChatMessage, FunctionToolDefinition, JsonObject, ModelProvider, ProviderRequest, ProviderResponse, ToolCall } from './types.js';
+import type { LoadedConfig, ChatMessage, EvaluationProvenance, FunctionToolDefinition, JsonObject, ModelProvider, ProviderRequest, ProviderResponse, ToolCall } from './types.js';
 import { BankSimApiClient, ApiTransportError, type HttpResult } from './api.js';
 import { applyPlayerToolDefinitionOverrides, buildPlayerTools } from './tools.js';
 import { DEFAULT_OPENING_BRIEFING_TEMPLATE, PLAYER_PROTOCOL_INSTRUCTIONS, SYSTEM_INSTRUCTION_VERSION } from './protocol.js';
@@ -25,6 +25,7 @@ import {
 export const CLIENT_VERSION = '0.2.0';
 const CONTEXT_GAP_NOTICE_VERSION = 'resume-gap-note-v1';
 const PROVIDER_GAP_NOTICE_VERSION = 'provider-gap-v1';
+export const CONTEXT_MANAGEMENT_POLICY = 'manual-transcript-windowed-tool-results-v1';
 
 type RecordValue = Record<string, unknown>;
 const isRecord = (value: unknown): value is RecordValue => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -33,6 +34,15 @@ const now = () => new Date().toISOString();
 const json = (value: unknown) => JSON.stringify(value);
 const successful = (result: HttpResult) => result.status >= 200 && result.status < 300;
 const finiteNumber = (value: unknown, fallback = 0) => typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+const evaluationProvenance = (loaded: LoadedConfig, provider: ModelProvider): EvaluationProvenance => ({
+  provider: structuredClone(provider.info),
+  model: loaded.config.provider.model,
+  reasoningEffort: loaded.config.provider.reasoningEffort ?? null,
+  contextManagementPolicy: CONTEXT_MANAGEMENT_POLICY,
+  runBudget: structuredClone(loaded.config.limits),
+  tokenBudget: { enforced: false, maxInputTokens: null, maxOutputTokens: null, maxTotalTokens: null },
+});
 
 interface BootstrapData {
   overview: RecordValue;
@@ -87,6 +97,7 @@ export class EvaluationRunner {
     this.api = new BankSimApiClient(loaded.config.serverUrl, loaded.config.runId, loaded.playerToken, 300_000);
     this.files = files;
     this.state = state;
+    this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(), loaded.config.toolDefinitionOverrides);
   }
 
   static async start(loaded: LoadedConfig, provider: ModelProvider): Promise<EvaluationRunner> {
@@ -97,6 +108,7 @@ export class EvaluationRunner {
       runId: loaded.config.runId, startedAt: now(), updatedAt: now(), terminalReason: null,
       serverStatus: 'unknown', simulationStep: 0, revision: 0, monthsRemaining: null,
       config: publicConfigSnapshot(loaded.config),
+      evaluationProvenance: evaluationProvenance(loaded, provider),
       prompt: { text: loaded.promptText, bytesBase64: loaded.promptBytesBase64, sha256: loaded.promptSha256 },
       systemInstructionVersion: SYSTEM_INSTRUCTION_VERSION,
       messages: [], modelTurns: 0, toolCalls: 0, noProgressTurns: 0,
@@ -112,12 +124,16 @@ export class EvaluationRunner {
     if (state.prompt.sha256 !== loaded.promptSha256) throw new Error('Prompt file hash differs from the saved attempt; resume with the original prompt file.');
     const previousConfig = asRecord(state.config);
     const nextConfig = publicConfigSnapshot(loaded.config);
+    const nextProvenance = evaluationProvenance(loaded, provider);
+    const previousProvenance = state.evaluationProvenance;
     const previousProvider = asRecord(previousConfig.provider);
     const nextProvider = asRecord(nextConfig.provider);
     if (json(previousConfig.serverUrl) !== json(nextConfig.serverUrl) ||
         json(previousConfig.runId) !== json(nextConfig.runId) ||
-        json(previousProvider) !== json(nextProvider)) {
-      throw new Error('Server, run ID or provider settings differ from the saved attempt; resume with the original settings.');
+        json(previousProvider) !== json(nextProvider) ||
+        (previousProvenance !== undefined && json({ ...previousProvenance, runBudget: undefined }) !== json({ ...nextProvenance, runBudget: undefined })) ||
+        json(previousConfig.toolDefinitionOverrides ?? {}) !== json(nextConfig.toolDefinitionOverrides ?? {})) {
+      throw new Error('Server, run ID, provider settings, adapter provenance or player-tool definitions differ from the saved attempt; resume with the original settings.');
     }
     const previousLimits = asRecord(previousConfig.limits);
     const nextLimits = asRecord(nextConfig.limits);
@@ -129,6 +145,9 @@ export class EvaluationRunner {
       appendTranscript(files, 'client_budget_extended', { previousLimits, newLimits: nextLimits, version: 'budget-policy-v1' });
       state.config = nextConfig;
     }
+    nextProvenance.runBudget = structuredClone(loaded.config.limits);
+    state.evaluationProvenance ??= nextProvenance;
+    if (limitsChanged) state.evaluationProvenance.runBudget = structuredClone(loaded.config.limits);
     if (state.terminalReason && !['interrupted', 'provider_error', 'budget_exhausted'].includes(state.terminalReason)) {
       throw new Error(`This attempt is terminal (${state.terminalReason}) and cannot be resumed.`);
     }
@@ -234,7 +253,6 @@ export class EvaluationRunner {
     this.state.latestControls = controls;
     this.state.reportCatalog = reports;
     this.currentOverview = asRecord(overview.agentOverview);
-    this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(controls as never, { reports }), this.loaded.config.toolDefinitionOverrides);
     const openingBriefing = {
       overview: this.currentOverview,
       runStatus: { status: this.state.serverStatus, simulationStep: this.state.simulationStep, monthsRemaining: this.state.monthsRemaining, ...assignedLimits },
@@ -246,7 +264,8 @@ export class EvaluationRunner {
       { role: 'user', content: this.loaded.promptText },
     ];
     appendTranscript(this.files, 'client_run_started', {
-      runId, clientVersion: CLIENT_VERSION, adapter: this.provider.adapter,
+      runId, clientVersion: CLIENT_VERSION, adapter: this.provider.info.adapter,
+      evaluationProvenance: this.state.evaluationProvenance,
       model: this.loaded.config.provider.model,
       toolContractVersion: this.state.toolContractVersion ?? null,
       reportContractVersion: this.state.reportContractVersion ?? null,
@@ -364,7 +383,8 @@ export class EvaluationRunner {
         this.state.pendingProviderRequest = { turnId, turnNumber, messages: request.messages, tools: request.tools, startedAt: now(), inputHash };
         saveRunState(this.files, this.state);
         appendTranscript(this.files, 'model_request', {
-          turnId, turnNumber, adapter: this.provider.adapter, requestedModel: request.model,
+          turnId, turnNumber, adapter: this.provider.info.adapter, requestedModel: request.model,
+          evaluationProvenance: this.state.evaluationProvenance,
           messages: request.messages, tools: request.tools,
           sampling: request.sampling, inputHash,
           contextSize: { messageChars, toolSchemaChars, totalChars: messageChars + toolSchemaChars, note: 'Character counts are size proxies; provider usage below is authoritative token accounting.' },
@@ -387,7 +407,13 @@ export class EvaluationRunner {
       delete this.state.pendingProviderResponse;
       delete this.state.pendingProviderRequest;
       if (response.returnedModel && !this.state.providerModels.includes(response.returnedModel)) this.state.providerModels.push(response.returnedModel);
-      if (response.usage) this.state.usageRecords.push({ turnId, requestedModel: response.requestedModel, returnedModel: response.returnedModel, usage: response.usage, latencyMs: response.latencyMs });
+      if (response.usage) this.state.usageRecords.push({
+        turnId, provider: this.state.evaluationProvenance?.provider,
+        requestedModel: response.requestedModel, returnedModel: response.returnedModel,
+        reasoningEffort: this.state.evaluationProvenance?.reasoningEffort ?? null,
+        contextManagementPolicy: this.state.evaluationProvenance?.contextManagementPolicy,
+        usage: response.usage, latencyMs: response.latencyMs,
+      });
       const calls = response.message.tool_calls ?? [];
       if (calls.length === 0) {
         this.state.messages.push(response.message);
@@ -471,7 +497,6 @@ export class EvaluationRunner {
       ? reportData.reports as BootstrapData['reports']
       : [];
     this.state.reportCatalog = reports;
-    this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(controls as never, { reports }), this.loaded.config.toolDefinitionOverrides);
     saveRunState(this.files, this.state);
   }
 
@@ -547,11 +572,11 @@ export class EvaluationRunner {
         this.observe(data); this.currentOverview = asRecord(data.agentOverview);
       });
       case 'get_controls': return this.executeReadTool(toolCallId, name, '/controls', undefined, (data) => {
-        this.state.latestControls = data; this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(data as never, { reports: this.state.reportCatalog ?? [] }), this.loaded.config.toolDefinitionOverrides);
+        this.state.latestControls = data;
       });
       case 'list_reports': return this.executeReadTool(toolCallId, name, '/reports', undefined, (data) => {
         const catalog = Array.isArray(data.reports) ? data.reports as Array<{ id: string; title: string; available: boolean }> : [];
-        this.state.reportCatalog = catalog; this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(asRecord(this.state.latestControls) as never, { reports: catalog }), this.loaded.config.toolDefinitionOverrides);
+        this.state.reportCatalog = catalog;
       });
       case 'list_help_topics': return this.executeReadTool(toolCallId, name, '/help-topics');
       case 'get_report': {

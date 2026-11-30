@@ -4,6 +4,7 @@ export interface StudioCandidate {
   id: string;
   label: string;
   adapter: 'openai-compatible' | 'openai-responses' | 'mock';
+  providerName?: string;
   model: string;
   baseUrl?: string;
   apiKeyEnv?: string;

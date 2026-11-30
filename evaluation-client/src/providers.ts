@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatMessage, ModelProvider, ProviderRequest, ProviderResponse, ToolCall } from './types.js';
+import type { ChatMessage, ModelProvider, ProviderAdapterInfo, ProviderRequest, ProviderResponse, ToolCall } from './types.js';
 
 export class ProviderError extends Error {
   constructor(
@@ -60,11 +60,17 @@ const readProviderError = async (response: Response): Promise<string> => {
 };
 
 export class OpenAICompatibleProvider implements ModelProvider {
-  readonly adapter = 'openai-compatible';
+  readonly info: ProviderAdapterInfo;
   private readonly endpoint: string;
 
-  constructor(baseUrl: string, private readonly apiKey: string | undefined) {
+  constructor(baseUrl: string, private readonly apiKey: string | undefined, providerName?: string) {
     this.endpoint = providerEndpoint(baseUrl);
+    this.info = {
+      name: providerName?.trim() || new URL(baseUrl).hostname,
+      api: 'chat-completions-compatible',
+      adapter: 'openai-compatible',
+      adapterVersion: '1.0.0',
+    };
   }
 
   async complete(request: ProviderRequest): Promise<ProviderResponse> {
@@ -149,11 +155,17 @@ export class OpenAICompatibleProvider implements ModelProvider {
 
 /** Calls OpenAI's Responses API while leaving function execution and the game loop in this client. */
 export class OpenAIResponsesProvider implements ModelProvider {
-  readonly adapter = 'openai-responses';
+  readonly info: ProviderAdapterInfo;
   private readonly endpoint: string;
 
-  constructor(baseUrl: string, private readonly apiKey: string | undefined) {
+  constructor(baseUrl: string, private readonly apiKey: string | undefined, providerName = 'OpenAI') {
     this.endpoint = responsesEndpoint(baseUrl);
+    this.info = {
+      name: providerName,
+      api: 'responses',
+      adapter: 'openai-responses',
+      adapterVersion: '1.0.0',
+    };
   }
 
   async complete(request: ProviderRequest): Promise<ProviderResponse> {
@@ -245,7 +257,12 @@ export class OpenAIResponsesProvider implements ModelProvider {
 }
 
 export class DeterministicMockProvider implements ModelProvider {
-  readonly adapter = 'mock';
+  readonly info: ProviderAdapterInfo = {
+    name: 'BankSim deterministic mock',
+    api: 'deterministic-script',
+    adapter: 'mock',
+    adapterVersion: '1.0.0',
+  };
   private nextCompletion = 0;
 
   async complete(request: ProviderRequest): Promise<ProviderResponse> {
@@ -292,10 +309,10 @@ export class DeterministicMockProvider implements ModelProvider {
   }
 }
 
-export const createProvider = (args: { adapter: 'openai-compatible' | 'openai-responses' | 'mock'; baseUrl?: string; apiKey?: string }): ModelProvider => {
+export const createProvider = (args: { adapter: 'openai-compatible' | 'openai-responses' | 'mock'; baseUrl?: string; apiKey?: string; providerName?: string }): ModelProvider => {
   if (args.adapter === 'mock') return new DeterministicMockProvider();
   const baseUrl = args.baseUrl ?? (() => { throw new Error('OpenAI provider requires baseUrl'); })();
   return args.adapter === 'openai-responses'
-    ? new OpenAIResponsesProvider(baseUrl, args.apiKey)
-    : new OpenAICompatibleProvider(baseUrl, args.apiKey);
+    ? new OpenAIResponsesProvider(baseUrl, args.apiKey, args.providerName)
+    : new OpenAICompatibleProvider(baseUrl, args.apiKey, args.providerName);
 };
