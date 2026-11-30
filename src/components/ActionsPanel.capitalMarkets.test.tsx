@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { ReactElement, ReactNode } from 'react';
 import { baseConfig } from '../config/baseConfig';
 import { initialState } from '../config/initialState';
-import { buildCapitalMarketsBook } from '../engine/capitalMarkets';
+import { buildPlayerCapitalMarketsQuote } from '../presentation/quotes';
+import { updateActionFormFields } from '../application/playerControls';
 import ActionsPanel, { type ActionFormState } from './ActionsPanel';
 
 const form = (overrides: Partial<ActionFormState> = {}): ActionFormState => ({
@@ -38,7 +40,7 @@ describe('capital-markets transaction ticket', () => {
 
   it('shows an indicative equity book with demand, coverage and clearing discount', () => {
     const state=form({capitalMarketsInstrument:'cet1',capitalMarketsTargetAmount:'100m'});
-    const quote=buildCapitalMarketsBook(initialState,baseConfig,{instrument:'cet1',targetAmount:100e6,maxDiscount:.15});
+    const quote=buildPlayerCapitalMarketsQuote(initialState,baseConfig,{instrument:'cet1',targetAmount:100e6,maxDiscount:.15});
     const markup=renderToStaticMarkup(<ActionsPanel department="Capital" state={state} onChange={()=>{}} capitalMarketsQuote={quote}/>);
     expect(markup).toContain('Indicative book');
     expect(markup).toContain('CET1 equity');
@@ -49,7 +51,7 @@ describe('capital-markets transaction ticket', () => {
 
   it('shows the return estimate that drives CET1 investor demand', () => {
     const state=form({capitalMarketsInstrument:'cet1',capitalMarketsTargetAmount:'100m'});
-    const quote=buildCapitalMarketsBook(initialState,baseConfig,{instrument:'cet1',targetAmount:100e6,maxDiscount:.5});
+    const quote=buildPlayerCapitalMarketsQuote(initialState,baseConfig,{instrument:'cet1',targetAmount:100e6,maxDiscount:.5});
     const markup=renderToStaticMarkup(<ActionsPanel department="Capital" bankState={initialState} state={state} onChange={()=>{}} capitalMarketsQuote={quote}/>);
     expect(markup).toContain('Post-raise ROE proxy');
     expect(markup).toContain('Expected dividend/share');
@@ -61,7 +63,7 @@ describe('capital-markets transaction ticket', () => {
 
   it('shows spread and tenor controls for a Tier 2 book on the Capital desk', () => {
     const state=form({capitalMarketsInstrument:'tier2',capitalMarketsTargetAmount:'100m',capitalMarketsTenorMonths:'84'});
-    const quote=buildCapitalMarketsBook(initialState,baseConfig,{instrument:'tier2',targetAmount:100e6,maxSpreadBps:1000,tenorMonths:84});
+    const quote=buildPlayerCapitalMarketsQuote(initialState,baseConfig,{instrument:'tier2',targetAmount:100e6,maxSpreadBps:1000,tenorMonths:84});
     const markup=renderToStaticMarkup(<ActionsPanel department="Capital" state={state} onChange={()=>{}} capitalMarketsQuote={quote}/>);
     expect(markup).toContain('Raise capital');
     expect(markup).toContain('Tier 2');
@@ -69,6 +71,20 @@ describe('capital-markets transaction ticket', () => {
     expect(markup).toContain('7 years');
     expect(markup).toContain('Clearing spread');
     expect(markup).toContain('all-in yield');
+  });
+
+  it('uses shared form side effects when a rendered GUI selector changes', () => {
+    const state = form({ capitalMarketsTenorMonths: '84', giltTradeDirection: 'buy', giltTradeAmount: '10m' });
+    const markup = renderToStaticMarkup(<ActionsPanel department="Treasury" state={state} onChange={() => {}}/>);
+    expect(markup).toContain('Swap term');
+    expect(markup).toContain('value="senior"');
+
+    const selectedInstrument = updateActionFormFields(state, { capitalMarketsInstrument: 'senior' });
+    expect(selectedInstrument.capitalMarketsInstrument).toBe('senior');
+    expect(selectedInstrument.capitalMarketsTenorMonths).toBe('36');
+    const discardedGilt = updateActionFormFields(state, { giltTradeDirection: 'none' });
+    expect(discardedGilt.giltTradeDirection).toBe('none');
+    expect(discardedGilt.giltTradeAmount).toBe('');
   });
 
   it('identifies a transaction draft in the other management area', () => {
@@ -98,7 +114,7 @@ describe('capital-markets transaction ticket', () => {
 
   it('only shows quantified plan impact when supplied', () => {
     const state=form({capitalMarketsInstrument:'cet1',capitalMarketsTargetAmount:'100m'});
-    const quote=buildCapitalMarketsBook(initialState,baseConfig,{instrument:'cet1',targetAmount:100e6,maxDiscount:.15});
+    const quote=buildPlayerCapitalMarketsQuote(initialState,baseConfig,{instrument:'cet1',targetAmount:100e6,maxDiscount:.15});
     const withoutPlan=renderToStaticMarkup(<ActionsPanel department="Capital" state={state} onChange={()=>{}} capitalMarketsQuote={quote}/>);
     const withPlan=renderToStaticMarkup(<ActionsPanel department="Capital" state={state} onChange={()=>{}} capitalMarketsQuote={quote} capitalMarketsPlanImpact={{cet1Before:.13,cet1After:.145,epsBefore:.08,epsAfter:.075}}/>);
     expect(withoutPlan).not.toContain('Three-Year Plan impact');

@@ -1,0 +1,28 @@
+[Unit]
+Description=BankSim Eval Studio (Tailscale private hub)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=banksim-eval
+Group=banksim-eval
+WorkingDirectory=/opt/banksim-eval-studio
+Environment=BANKSIM_EVAL_HOME=/var/lib/banksim-eval-studio
+Environment=BANKSIM_EVAL_STUDIO_PORT=4179
+Environment=BANKSIM_EVAL_STUDIO_BASE_PATH=/banksim-eval
+Environment=BANKSIM_EVAL_STUDIO_ORIGIN=http://vmi3225794.tail5a515c.ts.net
+EnvironmentFile=-/etc/banksim-eval-studio.env
+ExecStart=/usr/bin/node /opt/banksim-eval-studio/evaluation-client/dist/cli.js studio --port 4179 --data-dir /var/lib/banksim-eval-studio
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=35
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/banksim-eval-studio
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

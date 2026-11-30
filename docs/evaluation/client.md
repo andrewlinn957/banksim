@@ -1,0 +1,104 @@
+# Standalone evaluation client
+
+## Eval Studio history and costs
+
+The Studio stores Eval definitions and artifacts as private files under its configured data directory; it does not have a separate Studio database. The BankSim API stores simulation state, checkpoints, commands, credentials and audit records in SQLite.
+
+The Studio's Historical runs section lists each candidate run separately. Estimated OpenAI API cost uses provider-reported input, cached-input and output tokens with the Standard USD rates on the [official OpenAI API pricing page](https://developers.openai.com/api/docs/pricing), snapshot date 2026-11-29. Reasoning tokens are included in output tokens and are not counted twice. Estimates can differ from the invoice because of account discounts, processing tier, cache writes, regional uplifts or long-context pricing. Models without a rate in the Studio's explicit price table show no estimate rather than a guessed price.
+
+**Delete BankSim database run and local artifacts** permanently removes a terminal run from the BankSim API SQLite database, including checkpoints and audit history, and removes its candidate artifacts from Studio. Active runs cannot be deleted. **Remove from Studio history only** removes the local candidate record and artifacts but deliberately leaves the API database unchanged. A disposable in-memory API that has already stopped has no database row remaining to delete.
+
+The owner creates a run through the authenticated administration API, then gives the harness its run ID and one run-scoped player token. The evaluation client runs on the owner's PC and imports no BankSim engine, server or scenario modules. The model receives only registered player tools and their results.
+
+## Build and install
+
+The supported build runtime is Node.js `24.22.x`.
+
+```sh
+npm --prefix evaluation-client install
+npm run client:typecheck
+npm run test:client
+npm run client:build
+npm pack ./evaluation-client
+```
+
+Copy the generated tarball to the owner PC and install it in a clean working directory:
+
+```sh
+npm install --global ./banksim-evaluation-client-0.1.0.tgz
+banksim-eval --help
+```
+
+The package ships compiled CLI/client code, docs and examples. Its `files` allowlist excludes engine/server source, opening state, seeds, private configurations and full traces. The clean-directory smoke evidence is recorded in [`implementation-status.md`](./implementation-status.md).
+
+## Config and secrets
+
+Copy `evaluation-client/examples/config.json` to the evaluation working directory. Copy the example prompt to `./prompts/manage-bank.md`, then set the server URL, run ID, prompt path and an explicit model ID. `serverUrl` must use HTTPS except for loopback development; a local inference endpoint may also use loopback HTTP. URL credentials and query parameters are rejected. The administrator-assigned model-turn and tool-call budgets are returned in the player overview; local limits may be lower, and a config above either assigned limit is rejected.
+
+Set only the environment variables named in the config:
+
+```sh
+export BANKSIM_PLAYER_TOKEN='owner-issued-run-token'
+export MODEL_API_KEY='provider-key'
+banksim-eval run ./config.json
+```
+
+The player token and model API key are never placed in model messages, transcripts, result summaries or request logs. The saved provider settings contain the environment variable names, not their values. Authorization headers are not logged by the client. Administrator credentials are not required by the client.
+
+The prompt file is decoded as strict UTF-8, without trimming or rewriting. The client stores its exact text, base64 bytes and SHA-256. The protocol instruction is a separately versioned system message; the user's prompt remains a separate message. Complete messages, tool definitions, returned model messages and tool calls are retained. The client does not summarize or truncate context silently and does not claim to capture hidden reasoning.
+
+## Commands
+
+```sh
+banksim-eval run ./config.json
+banksim-eval resume ./config.json
+banksim-eval inspect ./config.json
+banksim-eval collect ./config.json
+banksim-eval batch ./run-a.json ./run-b.json
+```
+
+`run` starts a new local attempt. `resume` requires the same prompt, server, run ID and provider settings; local budgets may be raised and that change is logged. A saved command ID/body is checked with the service before retry. A lost command response is reconciled under that same ID. If a provider request may have completed before its response was saved, the runner writes a transcript gap and tells the next model turn not to infer the missing answer. A returned multi-tool response executes in listed order.
+
+`inspect` reads the local result and does not require either API credential. `collect` needs the player token but not the model provider credential. `run` and `resume` automatically try to download the player export after the attempt ends. Batch mode runs separate owner-created configs in order; it retains each result and continues after an individual failure.
+
+After a run, the client also saves the player-visible scenario report as `scenario-evaluation.json` when that report is available. This includes BankSim's existing scenario objective score and debrief; it does not create a benchmark-wide reward or score sandbox runs.
+
+## Transaction form and queue
+
+`get_controls` returns the GUI-shaped transaction draft values and the current queued item IDs. `update_decisions` accepts persistent policies under `controls` and partial form edits under `drafts`, grouped as `capitalMarkets`, `gilt`, `boeFunding` and `hedge`. For example, `{"drafts":{"gilt":{"direction":"buy","amountGbp":1000000,"tenorMonths":60}}}` edits a gilt ticket. This leaves it as a draft. `queue_transaction` takes a `kind` (for gilts, `giltTrade`) and submits that form to the next-close queue; queueing clears the draft form, and a valid monthly close executes queued items. `cancel_transaction` takes `transaction_id` from `get_controls` and removes that queued item. It does not restore the cleared draft; enter the fields again before resubmitting. The schemas expose only transaction kinds not already queued and IDs that are currently in the queue. Send an empty string to clear a text amount or price field, and `none` to clear a selector. Shared API validation applies the same GUI grouping, choices, prerequisites and limits.
+
+`Ctrl+C` asks the client to stop at a safe boundary. Local outcomes include `model_finished`, `provider_error`, `provider_timeout`, `budget_exhausted`, `interrupted` and server terminal states. A failed or partial attempt remains on disk.
+
+The context policy is versioned: `banksim-player-protocol-v3` carries protocol instructions, including the distinction between transaction form drafts, queued items and monthly execution; `resume-gap-note-v1` describes unmatched server revisions; `provider-gap-v1` describes provider replies that may have completed but were not saved. The runner sends the complete message history and current tool schemas on every turn. It does not silently summarize or truncate context.
+
+## Provider adapter
+
+The built-in `openai-compatible` adapter calls `<baseUrl>/chat/completions` with the explicitly configured model, complete messages, player-only tool schemas and `tool_choice: "auto"`. It conditionally sends `temperature`, `top_p` and `seed`. The [OpenAI Chat Completions API reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) supports these request fields; OpenAI marks `seed` and `system_fingerprint` as deprecated and describes the seed as best-effort. It records the returned message/tool calls, finish reason, usage, returned model, system fingerprint, service tier and raw JSON response when present. Provider timeout and retry count are client settings, recorded as provenance. Check the selected endpoint's documentation for optional field support.
+
+The `openai-responses` adapter calls `<baseUrl>/responses`. It translates the client's chat-shaped transcript to Responses API `input` items, converts the player tool definitions to top-level Responses function tools, and maps returned function calls back into the existing runner contract. The runner executes BankSim tools itself and supplies their results as `function_call_output` items on its next request; this is a client-controlled agent loop, not OpenAI-managed tool execution. Reasoning effort uses `reasoning.effort`. Requests use `store: false` and request encrypted reasoning items; full response output items are retained in the local transcript and passed back with tool results on the next turn. The adapter surfaces a short, redacted provider error detail and rejects configured `seed` rather than silently ignoring it. GPT-6 Luna supports function calling via Chat Completions only with `reasoning_effort: "none"`; use Responses for Luna reasoning plus function tools. The OpenAI Agents API is a separate managed Codex harness; this project uses Responses because it needs to control run budgets, BankSim credentials, tool execution and transcript persistence. See [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) and [Agents API choices](https://developers.openai.com/api/docs/guides/agents).
+
+The `mock` adapter is a deterministic offline script used to check the harness. It still calls a real BankSim player API and still requires an explicit model string for provenance. A bounded GPT-6 Luna Responses smoke run has also exercised the real provider and disposable BankSim API; it successfully made read-tool calls, then reached the deliberately small test budget before making a game-changing decision. It did not complete the “maximise profit” objective.
+
+## Attempt files
+
+The output path is `<outputDirectory>/<sanitised-run-id>/`:
+
+| File | Contents |
+|---|---|
+| `client-run.json` | Result summary, prompt digest, model/provider provenance, usage, gaps and outcome |
+| `client-state.json` | Resumable messages, pending provider response, outstanding command and limits |
+| `transcript.jsonl` | Exact provider inputs/outputs, tool schemas, player requests/responses, retries and lifecycle events |
+| `prompt.txt` | Exact prompt bytes as UTF-8 text |
+| `player-export.json` | BankSim's player-visible extract; never the administrator audit bundle |
+
+The client transcript is a harness record reported by the local client. It is useful provenance, but does not prove model identity or that a malicious client reported honestly. Server API logs, commands and checkpoints remain authoritative for server-side actions.
+
+VS Code task and launch examples are in `evaluation-client/examples/.vscode/`. They call the same CLI and need no extension.
+
+## Local Eval Studio
+
+`banksim-eval studio` starts an owner-side GUI on loopback. The Studio connects to a BankSim API, reads its admin runtime/scenario catalogue, creates one matched run and one player credential per candidate, then invokes the runner sequentially. The player protocol uses a compact numeric current-state view, concise control schemas, and lazy report/help retrieval; full human-facing reports remain available through `get_report(detail=true)` and complete help topics through `get_help`. Older read results are replaced in subsequent model context with a re-fetch instruction, while the durable transcript remains complete. Request logs include character-size proxies for messages and tool schemas; provider-reported usage remains the authoritative token count. Define the Eval prompt and objectives at run time; they are descriptive instructions, not a scoring formula. Each Eval also stores an editable system instruction, opening-briefing template, and tool-definition overrides. `{{briefing}}` is substituted with the live BankSim briefing JSON. Tool overrides are keyed by existing player-tool name and may replace its description or parameter schema, or disable it. They cannot add a tool, and BankSim's API remains the authority for validating actions. The preview shows exact static messages and candidate settings; the live briefing and state-dependent tool schemas are marked as dynamic because they do not exist until a run is created. GPT model IDs can be loaded from the configured provider catalogue, and reasoning effort is optional and model-dependent. Results are reviewed per candidate, with BankSim's existing scenario report shown where available.
+
+Set the admin token in the process environment (`BANKSIM_ADMIN_TOKEN` by default) before launching. Candidate rows name provider-key environment variables; the keys themselves are never entered in the page or persisted. Definitions and outputs are private to the account running the Studio. By default the service binds to `127.0.0.1`, uses a per-launch browser session token, and validates origins for state-changing requests. A trusted operator can configure a path prefix and exact browser origin to place it behind a private reverse proxy; this moves Eval data and secrets to that host. Use HTTPS for any non-loopback BankSim or provider endpoint. Docker and Playwright are not runtime dependencies.
+
+The Studio uses `GET /admin/v1/runtime` to discover the served `engineVersion` and configured horizon limit before it creates runs. This endpoint is administrator-authenticated and returns only runtime identifiers/limits and scenario catalogue hashes. The model-turn, tool-call and consecutive non-advancing-turn limits are set per Eval; the last defaults to 12 and can be raised to 1,000 for models that need more read-only exploration. The Studio is an experiment workbench, not an outcome definition: it produces no universal score, aggregate or ranking.
