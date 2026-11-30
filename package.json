@@ -13,7 +13,7 @@
     "test": "vitest run",
     "test:fast": "npm run test:fast:core && npm run test:fast:integration",
     "test:fast:core": "vitest run --exclude 'src/engine/{modelRegression,passiveBankCalibration,threeYearPlanRegression,integratedCalibration}.test.ts' --exclude 'server/app.test.ts' --exclude 'server/auditBundle.test.ts' --exclude 'evaluation-client/test/studio.e2e.test.ts'",
-    "test:fast:integration": "vitest run server/app.test.ts server/auditBundle.test.ts evaluation-client/test/studio.e2e.test.ts",
+    "test:fast:integration": "vitest run server/app.test.ts && vitest run server/auditBundle.test.ts && vitest run evaluation-client/test/studio.e2e.test.ts",
     "test:regression": "vitest run src/engine/modelRegression.test.ts src/engine/passiveBankCalibration.test.ts src/engine/threeYearPlanRegression.test.ts",
     "test:calibration": "vitest run src/engine/integratedCalibration.test.ts --reporter=verbose",
     "test:watch": "vitest",
