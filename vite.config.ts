@@ -10,6 +10,6 @@ export default defineConfig(({ mode }) => ({
     environment: 'node',
     setupFiles: [],
     includeSource: ['src/engine/simulationTestSuite.ts'],
-    maxWorkers: 2,
+    maxWorkers: 1,
   },
 }));
