@@ -6,8 +6,8 @@ import { initialState } from '../config/initialState';
 import { createActionFormState } from '../application/actionFormState';
 import { buildDepartmentPreview } from './playerPreviews';
 
-describe('rendered department previews use the shared player projection', () => {
-  it('renders the same selected metrics and forecast values returned to API readers', () => {
+describe('retained department preview projection', () => {
+  it('keeps its calculation while the department UI no longer renders it', () => {
     const next = structuredClone(initialState);
     next.risk.riskMetrics.cet1Ratio = 0.07123;
     next.financial.incomeStatement.netInterestIncome = 17_250_000;
@@ -24,12 +24,12 @@ describe('rendered department previews use the shared player projection', () => 
         onChange={() => {}}
         onReport={() => {}}
         onHelp={() => {}}
-        estimate={next}
       />
     );
 
-    expect(markup).toContain(projection.ratios.find((row) => row.label === 'CET1')!.after);
-    expect(markup).toContain(projection.commercialImpact.find((row) => row.label === 'Net interest income')!.after);
-    expect(markup).toContain(projection.impactHeading.replace('&', '&amp;'));
+    expect(projection.ratios.find((row) => row.label === 'CET1')!.after).toBeTruthy();
+    expect(markup).not.toContain(projection.ratios.find((row) => row.label === 'CET1')!.after);
+    expect(markup).not.toContain(projection.commercialImpact.find((row) => row.label === 'Net interest income')!.after);
+    expect(markup).not.toContain(projection.impactHeading.replace('&', '&amp;'));
   });
 });

@@ -27,7 +27,6 @@ import { cancelPlayerSessionTransaction, queuePlayerSessionTransaction, updatePl
 import { buildDraftTransactionLabels, capitalMarketsInstrumentsForArea, PLAYER_CONTROL_REGISTRY, parseActionFormInputs, riskAppetiteFloorsFor, type ActionFormField } from '../src/application/playerControls';
 import { summarizeQueuedPlayerTransactions } from '../src/application/playerTransactions';
 import { getCapitalMarketsInstrument } from '../src/capitalMarkets/catalogue';
-import { buildPlayerNextClosePreview } from '../src/application/playerPreview';
 import { buildPlayerAgentOverview, buildPlayerReport, findPlayerHelpTopic, listPlayerHelpTopics, playerReportAvailability } from '../src/application/playerReports';
 import { buildHelpCenterData } from '../src/presentation/help';
 import { buildTreasuryTransactionLimits } from '../src/presentation/treasuryLimits';
@@ -46,7 +45,6 @@ import {
   HelpTopicParams,
   OpenApiSecurity,
   PlayerCommandBody,
-  PlayerPreviewBody,
   PlayerReportQuery,
   playerReportQuerySchemaFor,
   ReplayBody,
@@ -56,8 +54,8 @@ import {
 
 export const DEFAULT_MAX_ADVANCE_MONTHS = 12;
 export const DEFAULT_MAX_HORIZON_MONTHS = 120;
-export const TOOL_CONTRACT_VERSION = 'banksim-player-tools-v2';
-export const REPORT_CONTRACT_VERSION = 'banksim-player-reports-v2';
+export const TOOL_CONTRACT_VERSION = 'banksim-player-tools-v3';
+export const REPORT_CONTRACT_VERSION = 'banksim-player-reports-v3';
 
 type CommandBody = Static<typeof PlayerCommandBody>;
 type AuthRecord = { credentialId: string; runId: string; scopes: string[] };
@@ -661,25 +659,6 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
       const runId = getPlayerId(request);
       const { session } = loadSession(runId);
       const data = { requestId: request.id, runId, topics: listPlayerHelpTopics(session) };
-      recordRead(runId, request, data);
-      return data;
-    });
-
-    playerApi.post('/runs/:runId/preview', { schema: { tags: ['player'], params: RunIdParams, body: PlayerPreviewBody, security: routeSecurity } }, async (request, reply) => {
-      requireScope(request, 'player:read');
-      const runId = getPlayerId(request);
-      const { session } = loadSession(runId);
-      const body = request.body as Static<typeof PlayerPreviewBody>;
-      const result = buildPlayerNextClosePreview(session, new SimulationController(session.config), body.department ?? 'Customers');
-      if (result.accepted === false) {
-        const rejected = {
-          requestId: request.id,
-          error: { code: 'INVALID_DRAFT', message: 'Current decisions cannot be previewed', issues: result.issues },
-        };
-        recordRead(runId, request, rejected);
-        return reply.code(422).send(rejected);
-      }
-      const data = { requestId: request.id, runId, revision: session.revision, simulationStep: session.bankState.time.step, ...result };
       recordRead(runId, request, data);
       return data;
     });

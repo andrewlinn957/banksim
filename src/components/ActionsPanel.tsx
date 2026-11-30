@@ -2,7 +2,7 @@ import type { BankState } from '../domain/bankState';
 import './DecisionControls.css';
 import { Department } from '../game/departments';
 import type { CapitalMarketsInstrument } from '../domain/capitalMarkets';
-import { buildLatestCapitalMarketsReceipt, type CapitalMarketsPlanImpact, type PlayerCapitalMarketsQuote } from '../presentation/quotes';
+import { buildLatestCapitalMarketsReceipt, type PlayerCapitalMarketsQuote } from '../presentation/quotes';
 import { getCapitalMarketsInstrument } from '../capitalMarkets/catalogue';
 import { formatCurrency, formatPct } from '../utils/formatters';
 import { parseMoneyInput } from '../utils/parsers';
@@ -35,7 +35,6 @@ interface Props {
   hasValidationErrors?: boolean;
   giltQuotedYield?: number;
   capitalMarketsQuote?: PlayerCapitalMarketsQuote;
-  capitalMarketsPlanImpact?: CapitalMarketsPlanImpact;
   maxGiltSaleAmount?: number;
   maxBoeFundingAmount?: number;
   queuedTransactions?: QueuedTransactionSummary[];
@@ -136,7 +135,7 @@ const choiceLabel = (field: ActionFormField, value: string | number): string => 
   }
 };
 
-const CapitalMarketsTicket = ({state,onChange,disabled,errors,quote,planImpact,allowedInstruments,title,otherArea,bankState,queuedTransactions,onQueueTransaction}:{bankState?:BankState;state:ActionFormState;onChange:(s:ActionFormState)=>void;disabled?:boolean;errors?:Partial<Record<keyof ActionFormState,string>>;quote?:PlayerCapitalMarketsQuote;planImpact?:CapitalMarketsPlanImpact;allowedInstruments:CapitalMarketsInstrument[];title:string;otherArea:string;queuedTransactions:QueuedTransactionSummary[];onQueueTransaction:()=>void}) => {
+const CapitalMarketsTicket = ({state,onChange,disabled,errors,quote,allowedInstruments,title,otherArea,bankState,queuedTransactions,onQueueTransaction}:{bankState?:BankState;state:ActionFormState;onChange:(s:ActionFormState)=>void;disabled?:boolean;errors?:Partial<Record<keyof ActionFormState,string>>;quote?:PlayerCapitalMarketsQuote;allowedInstruments:CapitalMarketsInstrument[];title:string;otherArea:string;queuedTransactions:QueuedTransactionSummary[];onQueueTransaction:()=>void}) => {
   const update=(key:keyof ActionFormState,value:string)=>onChange(updateActionFormFields(state,{[key]:value}));
   const queuedInstrument = state.capitalMarketsInstrument;
   const instrument = queuedInstrument !== 'none' && allowedInstruments.includes(queuedInstrument) ? queuedInstrument : 'none';
@@ -177,13 +176,12 @@ const CapitalMarketsTicket = ({state,onChange,disabled,errors,quote,planImpact,a
       {quote.recentIssuanceNotice&&<small>Recent issuance reduces capacity and worsens terms.</small>}
     </div>}
     {receipt&&<details className="transaction-receipt"><summary>Last execution · {receipt.label} · {receipt.statusLabel}</summary><dl className="deal-details"><div><dt>Date</dt><dd>{receipt.date}</dd></div><div><dt>Executed</dt><dd>{receipt.executedAmount}</dd></div><div><dt>Net proceeds</dt><dd>{receipt.netProceeds}</dd></div><div><dt>Fees</dt><dd>{receipt.fees}</dd></div></dl></details>}
-    {definition&&planImpact&&<div className="capital-markets-plan-impact"><strong>Three-Year Plan impact</strong><div className="muted">If queued, one-month preview: CET1 {formatPct(planImpact.cet1Before)} → {formatPct(planImpact.cet1After)} · EPS {(planImpact.epsBefore*100).toFixed(1)}p → {(planImpact.epsAfter*100).toFixed(1)}p.</div></div>}
     {definition&&<><button type="button" className="button primary" disabled={disabled||!validOrder||transactionAlreadyQueued||queuedElsewhere} onClick={onQueueTransaction}>Queue transaction</button><button type="button" className="button ghost" disabled={disabled} onClick={()=>onChange({...state,capitalMarketsInstrument:'none',capitalMarketsTargetAmount:''})}>Discard draft</button></>}
 
   </section>;
 };
 
-export default function ActionsPanel({department,bankState,state,onChange,disabled,errors,hasValidationErrors,giltQuotedYield,capitalMarketsQuote,capitalMarketsPlanImpact,maxGiltSaleAmount,maxBoeFundingAmount,queuedTransactions=[],onQueueTransaction=()=>{},onCancelQueuedTransaction=()=>{}}:Props) {
+export default function ActionsPanel({department,bankState,state,onChange,disabled,errors,hasValidationErrors,giltQuotedYield,capitalMarketsQuote,maxGiltSaleAmount,maxBoeFundingAmount,queuedTransactions=[],onQueueTransaction=()=>{},onCancelQueuedTransaction=()=>{}}:Props) {
   const update=(key:keyof ActionFormState,value:string)=>onChange(updateActionFormFields(state,{[key]:value}));
   const localFields=FORM_FIELDS_BY_DEPARTMENT[department];
   const firstError = Object.entries(errors ?? {}).find(([field,message]) => !!message&&localFields.includes(field as keyof ActionFormState)) as [keyof ActionFormState,string] | undefined;
@@ -239,8 +237,8 @@ export default function ActionsPanel({department,bankState,state,onChange,disabl
 
     </>}
 
-    {department==='Capital'&&<CapitalMarketsTicket state={state} onChange={onChange} disabled={disabled} errors={errors} quote={localCapitalQueued?capitalMarketsQuote:undefined} planImpact={capitalMarketsPlanImpact} bankState={bankState} allowedInstruments={capitalInstruments} title="Raise capital" otherArea="Treasury & Funding" queuedTransactions={queuedTransactions} onQueueTransaction={()=>onQueueTransaction('capitalMarkets')}/>}
-    {department==='Treasury'&&<CapitalMarketsTicket state={state} onChange={onChange} disabled={disabled} errors={errors} quote={localCapitalQueued?capitalMarketsQuote:undefined} planImpact={capitalMarketsPlanImpact} bankState={bankState} allowedInstruments={treasuryCapitalInstruments} title="Wholesale funding markets" otherArea="Finance & Capital" queuedTransactions={queuedTransactions} onQueueTransaction={()=>onQueueTransaction('capitalMarkets')}/>}
+    {department==='Capital'&&<CapitalMarketsTicket state={state} onChange={onChange} disabled={disabled} errors={errors} quote={localCapitalQueued?capitalMarketsQuote:undefined} bankState={bankState} allowedInstruments={capitalInstruments} title="Raise capital" otherArea="Treasury & Funding" queuedTransactions={queuedTransactions} onQueueTransaction={()=>onQueueTransaction('capitalMarkets')}/>}
+    {department==='Treasury'&&<CapitalMarketsTicket state={state} onChange={onChange} disabled={disabled} errors={errors} quote={localCapitalQueued?capitalMarketsQuote:undefined} bankState={bankState} allowedInstruments={treasuryCapitalInstruments} title="Wholesale funding markets" otherArea="Finance & Capital" queuedTransactions={queuedTransactions} onQueueTransaction={()=>onQueueTransaction('capitalMarkets')}/>}
 
     {department==='Treasury'&&<>
       <div className="policy-fields policy-fields-primary">

@@ -579,11 +579,6 @@ export class EvaluationRunner {
         const path = `/help/${encodeURIComponent(topicId)}`;
         return this.executeReadTool(toolCallId, name, path);
       }
-      case 'preview_next_close': {
-        const department = this.requireString(args.department, 'department');
-        if (!['Customers', 'Lending', 'Capital', 'Treasury'].includes(department)) throw new Error('Unknown management area');
-        return this.executeReadTool(toolCallId, name, '/preview', { department });
-      }
       case 'get_player_export': return this.executeReadTool(toolCallId, name, '/export');
       case 'update_decisions': {
         const payload: RecordValue = {};

@@ -48,10 +48,11 @@ describe('standalone client contracts', () => {
     const tools = buildPlayerTools(gameControls, { reports: [{ id: 'report.summary', title: 'Summary', available: true }, { id: 'report.quote', title: 'Capital-market quote', available: true }] });
     const names = tools.map((tool) => tool.function.name);
     expect(names).toEqual(expect.arrayContaining([
-      'get_overview', 'get_controls', 'list_reports', 'get_report', 'get_help', 'preview_next_close',
+      'get_overview', 'get_controls', 'list_reports', 'get_report', 'get_help',
       'get_player_export', 'update_decisions', 'queue_transaction',
       'set_risk_appetite', 'set_safety_pause', 'advance_time',
     ]));
+    expect(names).not.toContain('preview_next_close');
     expect(names.some((name) => /admin|seed|scenario|rewind|restore|execute_code/i.test(name))).toBe(false);
     const update = tools.find((tool) => tool.function.name === 'update_decisions')!.function.parameters;
     expect(update).toMatchObject({ additionalProperties: false, anyOf: [{ required: ['controls'] }, { required: ['drafts'] }] });

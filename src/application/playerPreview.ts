@@ -70,7 +70,7 @@ export type PlayerPreviewResult =
   | { accepted: false; issues: PlayerControlIssue[] }
   | { accepted: true; department: Department; preview: ReturnType<typeof buildDepartmentPreview> };
 
-/** Run the GUI's next-close forecast and return only the fields its department panel displays. */
+/** Keep the complete next-close projection available for internal planning and future UI use. */
 export const buildPlayerNextClosePreview = (
   session: PlayerSessionState,
   controller: SimulationController,

@@ -133,35 +133,6 @@ describe('joined owner audit bundle', () => {
     expect(checkpointVerification.replay.firstDivergence).toMatchObject({ reason: 'timeline and checkpoint counts differ' });
   });
 
-  it('records the exact request body for permitted player previews', async () => {
-    const fixture = await createFixture();
-    const response = await fixture.app.inject({
-      method: 'POST', url: `/api/v1/runs/${fixture.runId}/preview`, headers: fixture.playerHeaders,
-      payload: { department: 'Treasury' },
-    });
-    expect(response.statusCode).toBe(200);
-    const read = fixture.store.listAuditRecords(fixture.runId).filter((record) => record.kind === 'player_read').at(-1);
-    expect(read?.payload).toMatchObject({ request: { method: 'POST', body: { department: 'Treasury' } }, response: response.json() });
-  });
-
-  it('retains rejected preview requests and their exact validation response', async () => {
-    const fixture = await createFixture();
-    const session = fixture.store.getSession(fixture.runId)!;
-    session.actionForm.mortgageRate = 'not-a-rate';
-    fixture.store.db.prepare('UPDATE runs SET session_json = ? WHERE run_id = ?')
-      .run(encodePlayerSessionState(session), fixture.runId);
-    const response = await fixture.app.inject({
-      method: 'POST', url: `/api/v1/runs/${fixture.runId}/preview`, headers: fixture.playerHeaders,
-      payload: { department: 'Lending' },
-    });
-    expect(response.statusCode).toBe(422);
-    const read = fixture.store.listAuditRecords(fixture.runId).filter((record) => record.kind === 'player_read').at(-1);
-    expect(read?.payload).toMatchObject({
-      request: { method: 'POST', body: { department: 'Lending' } },
-      response: response.json(),
-    });
-  });
-
   it('uses the same replay verifier on the admin route and refuses a changed audit decision', async () => {
     const fixture = await createFixture();
     const monthlyClose = fixture.store.listAuditRecords(fixture.runId).find((record) => record.kind === 'month_closed');
