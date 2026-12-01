@@ -9,7 +9,6 @@ export type EngineFeatureFlagKey =
   | 'costDecomposition'
   | 'fundingLadder'
   | 'ifrs9Staging'
-  | 'liquidityDynamics'
   | 'irrbbHedges'
   | 'securitiesAccounting'
   | 'capitalPolicy'
@@ -210,17 +209,6 @@ export interface Ifrs9Parameters {
   }>;
 }
 
-export interface LiquidityDynamicsParameters {
-  recessionDepositOutflowMultiplier: number;
-  franchiseRunoffSensitivity: number;
-  recessionInflowHaircut: number;
-  recessionAsfPenalty: number;
-  depositQualityRunoffSensitivity?: number;
-  depositQualityAsfPenalty?: number;
-  multiplierFloor: number;
-  multiplierCap: number;
-}
-
 export interface IrrbbParameters {
   baseAssetDurationYears: number;
   baseLiabilityDurationYears: number;
@@ -328,7 +316,6 @@ export interface BehaviourParameters {
   costModel?: CostModelParameters;
   fundingLadder?: FundingLadderParameters;
   ifrs9?: Ifrs9Parameters;
-  liquidityDynamics?: LiquidityDynamicsParameters;
   irrbb?: IrrbbParameters;
   securitiesAccounting?: SecuritiesAccountingParameters;
   concentration?: ConcentrationParameters;

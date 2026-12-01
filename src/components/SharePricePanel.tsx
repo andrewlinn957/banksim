@@ -132,11 +132,6 @@ const SharePricePanel = ({ state, history, config }: Props) => {
               <tr><td>Cost of equity</td><td className="numeric">{formatPct(drivers.costOfEquity ?? Number.NaN)}</td><td className="numeric">At latest valuation</td></tr>
               <tr><td>Earnings reliability</td><td className="numeric">{formatPct(drivers.earningsReliability ?? Number.NaN)}</td><td className="numeric">Earnings / book blend</td></tr>
             </>}
-            <tr>
-              <td>Franchise strength</td>
-              <td className="numeric">{formatPct(drivers.depositFranchiseStrength)}</td>
-              <td className="numeric">Deposit franchise score</td>
-            </tr>
           </tbody>
         </table>
       </div>

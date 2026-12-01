@@ -15,7 +15,7 @@ The game uses a simplified conventional GBP domestic bank under the standardised
 | Commitments | Loan pipelines contribute to off-balance-sheet capital exposure, liquidity drawdowns and 5% NSFR funding requirements. Expected losses on undrawn offers are recognised as a separate non-cash provision liability. |
 | Repo | Only rolling one-month gilt repos are supported. Haircuts determine pledged collateral; pledged gilts cannot be sold. The initial repo also encumbers gilts. Reverse repos assume legally and operationally reusable Level 1 collateral. |
 
-Prescribed LCR and NSFR factors do not change with game confidence. Separate management stress estimates affect funding behaviour. Falling below a liquidity minimum prompts recovery warnings, rather than automatically ending the game. Capital minima and actual cash failure remain game-ending conditions; that is a game rule, not a representation of legal resolution conditions.
+Prescribed LCR and NSFR factors do not change with game confidence, and the game does not calculate separate management LCR/NSFR measures. Funding confidence responds to the prescribed ratios and other funding conditions. Falling below a liquidity minimum prompts recovery warnings, rather than automatically ending the game. Capital minima and actual cash failure remain game-ending conditions; that is a game rule, not a representation of legal resolution conditions.
 
 ### Primary sources
 

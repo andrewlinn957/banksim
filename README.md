@@ -39,7 +39,7 @@ Set the rates offered on:
 
 For fixed-term savings, you also choose a term of one, two or three years.
 
-Deposit pricing affects balance growth, churn, interest expense, deposit quality and funding confidence. Fixed-term deposits provide more stable funding, but they also create future maturity concentrations.
+Deposit pricing affects balance growth, churn, interest expense, funding stability and confidence. Fixed-term deposits provide more stable funding, but they also create future maturity concentrations.
 
 ### Lending
 

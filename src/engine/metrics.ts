@@ -37,11 +37,6 @@ const clamp = (value: number, min: number, max: number): number => Math.min(max,
 const isCustomerDeposit = (productType: ProductType): boolean =>
   Boolean(PRODUCTS[productType]?.behaviour?.isCustomerDeposit);
 
-const isRecessionRegime = (state: BankState): boolean =>
-  state.market.macroModel.gdpRegime === 'recession' ||
-  state.market.gdpGrowthMoM < 0 ||
-  state.market.unemploymentRate > 0.075;
-
 /**
  * Generic HQLA composition helper retained for isolated tests and hypothetical
  * portfolio analysis. The live regulatory LCR no longer uses balance-sheet
@@ -64,12 +59,6 @@ export const computeHqlaComposition = (items: BalanceSheetItem[]) => {
 
 export const computeHqla = (items: BalanceSheetItem[]): number => computeHqlaComposition(items).total;
 
-interface LiquidityDynamicsFactors {
-  depositOutflowMultiplier: number;
-  inflowMultiplier: number;
-  asfMultiplier: number;
-}
-
 const computeDepositQualityIndex = (state: BankState): number => {
   const qualityMap = state.behaviour.depositStabilityIndex ?? {};
   const deposits = state.financial.balanceSheet.items.filter((item) =>
@@ -88,48 +77,6 @@ const computeDepositQualityIndex = (state: BankState): number => {
   const uninsuredPenalty = retail > 0 ? (1-insured) * .18 : 0;
   const concentrationPenalty = large * .35;
   return clamp(weighted / total - uninsuredPenalty - concentrationPenalty, 0.4, 1.1);
-};
-
-const computeLiquidityDynamicsFactors = (
-  state: BankState,
-  config: SimulationConfig,
-  lcrOutflowMultiplier: number,
-  depositQualityIndex: number
-): LiquidityDynamicsFactors => {
-  const p = config.behaviour.liquidityDynamics;
-  if (!p) {
-    return {
-      depositOutflowMultiplier: lcrOutflowMultiplier,
-      inflowMultiplier: 1,
-      asfMultiplier: 1,
-    };
-  }
-
-  const recession = isRecessionRegime(state);
-  const franchisePenalty = Math.max(0, 1 - clamp(state.behaviour.depositFranchiseStrength, 0, 1));
-  const qualityPenalty = Math.max(0, 1 - clamp(depositQualityIndex, 0, 1.1));
-  const behaviouralRunoff =
-    1 +
-    franchisePenalty * (p.franchiseRunoffSensitivity ?? 0) +
-    qualityPenalty * (p.depositQualityRunoffSensitivity ?? 0);
-  const recessionRunoff = recession ? p.recessionDepositOutflowMultiplier ?? 1 : 1;
-
-  const floor = p.multiplierFloor ?? 0.7;
-  const cap = p.multiplierCap ?? 2.5;
-  const depositOutflowMultiplier = clamp(
-    lcrOutflowMultiplier * behaviouralRunoff * recessionRunoff,
-    floor,
-    cap
-  );
-  const inflowMultiplier = recession ? clamp(p.recessionInflowHaircut ?? 1, 0, 1) : 1;
-  const qualityAsfHaircut = 1 - qualityPenalty * (p.depositQualityAsfPenalty ?? 0);
-  const asfMultiplier = (recession ? clamp(p.recessionAsfPenalty ?? 1, 0, 1) : 1) * clamp(qualityAsfHaircut, 0.5, 1);
-
-  return {
-    depositOutflowMultiplier,
-    inflowMultiplier,
-    asfMultiplier,
-  };
 };
 
 const computeFundingMaturityMetrics = (state: BankState): { fundingMaturing3m: number; fundingMaturing12m: number } => {
@@ -368,13 +315,11 @@ const computeFundingConfidenceMetrics = (args: {
 export interface MetricsInput {
   state: BankState;
   config: SimulationConfig;
-  lcrOutflowMultiplier?: number;
 }
 
 export const calculateRiskMetrics = ({
   state,
   config,
-  lcrOutflowMultiplier = 1,
 }: MetricsInput): RiskMetrics => {
   const assets = state.financial.balanceSheet.items.filter((i) => i.side === BalanceSheetSide.Asset);
   const totalAssets = assets.reduce((sum, a) => sum + a.balance, 0);
@@ -436,31 +381,19 @@ export const calculateRiskMetrics = ({
   const hqla = cor011.c76.liquidityBuffer;
   const lcr = cor011.c76.lcr;
   const depositQualityIndex = computeDepositQualityIndex(state);
-  const liquidityFactors = computeLiquidityDynamicsFactors(
-    state,
-    config,
-    lcrOutflowMultiplier,
-    depositQualityIndex
-  );
   const lines = prudentialLiquidityLines(state, config);
   const commitments = commitmentLiquidity(state);
-  const inflows = lines.reduce((sum, l) => sum + l.inflow, 0);
   const asf = adjustedCet1 + state.financial.capital.at1 + lines.reduce((sum, l) => sum + l.asf, 0);
   const rsf = lines.reduce((sum, l) => sum + l.rsf, commitments.rsf);
   const nsfr = rsf > 0 ? asf / rsf : Infinity;
-  const stressOut = lines.reduce((sum, l) => sum + l.outflow * (isCustomerDeposit(l.productType) ? liquidityFactors.depositOutflowMultiplier : 1), commitments.outflow);
-  const stressNet = stressOut - Math.min(inflows * liquidityFactors.inflowMultiplier, stressOut * .75);
-  const managementLcr = stressNet > 0 ? hqla / stressNet : Infinity;
-  const stressAsf = adjustedCet1 + state.financial.capital.at1 + lines.reduce((sum, l) => sum + l.asf * (isCustomerDeposit(l.productType) ? liquidityFactors.asfMultiplier : 1), 0);
-  const managementNsfr = rsf > 0 ? stressAsf / rsf : Infinity;
   const { niiSensitivity100bp, eveSensitivity100bp } = irrbbSensitivities;
   const { fundingMaturing3m, fundingMaturing12m } = computeFundingMaturityMetrics(state);
   const { fundingStressIndex, fundingConfidenceScore } = computeFundingConfidenceMetrics({
     state,
     cet1Ratio,
     cet1Requirement,
-    lcr: managementLcr,
-    nsfr: managementNsfr,
+    lcr,
+    nsfr,
     depositQualityIndex,
     insuredRetailDepositShare: clamp(state.behaviour.insuredRetailDepositShare ?? .9,0,1),
     largeDepositorShare: clamp(state.behaviour.largeDepositorShare ?? .04,0,.5),
@@ -583,9 +516,6 @@ export const calculateRiskMetrics = ({
     leverageRatio,
     hqla,
     lcr,
-    lcrOutflowMultiplier: 1,
-    managementLcr,
-    managementNsfr,
     tier1Ratio: rwa > 0 ? (adjustedCet1 + state.financial.capital.at1) / rwa : Infinity,
     totalCapitalRatio: rwa > 0 ? (adjustedCet1 + state.financial.capital.at1 + tier2) / rwa : Infinity,
     depositQualityIndex,

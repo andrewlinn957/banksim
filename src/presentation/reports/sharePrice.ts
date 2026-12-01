@@ -78,7 +78,6 @@ export const buildSharePriceReportData = (state: BankState, history: BankState[]
       creditSpread: valuation?.creditSpread ?? state.market.creditSpread,
       costOfEquity: valuation?.costOfEquity,
       earningsReliability: valuation?.earningsReliability,
-      depositFranchiseStrength: state.behaviour.depositFranchiseStrength,
       recordedEarningsMonths: state.equityMarket.trailingEarningsMonths ?? 0,
       sharesOutstanding: state.equityMarket.sharesOutstanding,
       sharePrice: state.equityMarket.sharePrice,

@@ -40,5 +40,3 @@ The adapter may currently derive many of these inputs from balance-sheet and con
 ## Regulatory versus management liquidity
 
 `RiskMetrics.lcr` and `RiskMetrics.hqla` are regulatory metrics produced by the dedicated COR011/LCR engine.
-
-`managementLcr` remains a separate behavioural game metric. It stresses deposit runoff and inflow realisation using BankSim's confidence and macro assumptions and is intentionally not presented as the regulatory COR011 return.

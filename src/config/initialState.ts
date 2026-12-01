@@ -162,7 +162,6 @@ const placeholderRiskMetrics: RiskMetrics = {
   leverageRatio: 0,
   hqla: 0,
   lcr: 0,
-  lcrOutflowMultiplier: 1,
   depositQualityIndex: 1,
   asf: 0,
   rsf: 0,

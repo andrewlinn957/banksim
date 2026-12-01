@@ -275,7 +275,6 @@ interface ShockContext {
   events: SimulationEvent[];
   pdMultiplier: Ref<number>;
   lgdMultiplier: Ref<number>;
-  lcrOutflowMultiplier: Ref<number>;
   rolloverAccessMultiplier: Ref<number>;
   rolloverSpreadBps: Ref<number>;
   extraLosses: Partial<Record<ProductType, number>>;
@@ -308,8 +307,8 @@ const shockHandlers: ShockHandlerMap = {
     ctx.events.push(createEvent('warning', `Shock: market spread widen +${shock.wholesaleSpreadBps}bps`));
   },
   idiosyncraticRun: (shock: IdiosyncraticRunShock, ctx: ShockContext) => {
-    // A run increases LCR outflows and triggers an immediate one-off deposit withdrawal.
-    ctx.lcrOutflowMultiplier.value *= shock.outflowRateMultiplier;
+    // A run triggers an immediate one-off deposit withdrawal. The shock multiplier
+    // controls the amount withdrawn; regulatory LCR/NSFR use prescribed rules.
     const depositItems = ctx.state.financial.balanceSheet.items.filter(
       (item) => PRODUCTS[item.productType]?.behaviour?.isCustomerDeposit
     );
@@ -1211,7 +1210,6 @@ export const applySecuritiesValuation = (
 export interface ShockApplicationResult {
   pdMultiplier: number;
   lgdMultiplier: number;
-  lcrOutflowMultiplier: number;
   rolloverAccessMultiplier: number;
   rolloverSpreadBps: number;
   extraLosses: Partial<Record<ProductType, number>>;
@@ -1235,7 +1233,6 @@ export const applyShocks = (
 
   const pdMultiplier: Ref<number> = { value: 1 };
   const lgdMultiplier: Ref<number> = { value: 1 };
-  const lcrOutflowMultiplier: Ref<number> = { value: 1 };
   const rolloverAccessMultiplier: Ref<number> = { value: 1 };
   const rolloverSpreadBps: Ref<number> = { value: 0 };
 
@@ -1245,7 +1242,6 @@ export const applyShocks = (
     events,
     pdMultiplier,
     lgdMultiplier,
-    lcrOutflowMultiplier,
     rolloverAccessMultiplier,
     rolloverSpreadBps,
     extraLosses,
@@ -1256,7 +1252,6 @@ export const applyShocks = (
   return {
     pdMultiplier: pdMultiplier.value,
     lgdMultiplier: lgdMultiplier.value,
-    lcrOutflowMultiplier: lcrOutflowMultiplier.value,
     rolloverAccessMultiplier: rolloverAccessMultiplier.value,
     rolloverSpreadBps: rolloverSpreadBps.value,
     extraLosses,
@@ -1771,7 +1766,7 @@ export const applyDepositBehaviour = (
     events.push(
       createEvent(
         'warning',
-        `Deposit franchise moved ${franchiseBefore.toFixed(3)} -> ${state.behaviour.depositFranchiseStrength.toFixed(3)}`
+        'Deposit franchise changed following pricing and customer activity.'
       )
     );
   }
@@ -2941,14 +2936,13 @@ export const createSimulationEngine = (): SimulationEngine => {
     const supervisoryCloseMetrics = calculateRiskMetrics({
       state,
       config: activeConfig,
-      lcrOutflowMultiplier: shockEffects.lcrOutflowMultiplier,
     });
     advanceSupervisoryAssessmentsAtClose(state, activeConfig, supervisoryCloseMetrics);
-    computeMetrics(state, activeConfig, shockEffects.lcrOutflowMultiplier, events, true, false);
+    computeMetrics(state, activeConfig, events, true, false);
     if (featureFlags.capitalPolicy) {
       applyCapitalPolicyDistributions(state, activeConfig, dtYears, events);
     }
-    computeMetrics(state, activeConfig, shockEffects.lcrOutflowMultiplier, events, false, true);
+    computeMetrics(state, activeConfig, events, false, true);
     const shareValuation = updateSharePrice(state, activeConfig, dtMonths);
     const statements = buildStatements(inputState, state, activeConfig, cashStart, capitalClose, losses);
     const lcr30d = calculateCor011(state, activeConfig);

@@ -12,15 +12,14 @@ import { createSimulationEvent, SimulationEvent } from './simulationEvents';
 export const computeMetrics = (
   state: BankState,
   config: SimulationConfig,
-  lcrOutflowMultiplier: number,
   events: SimulationEvent[],
   advanceConfidenceState = true,
   emitRegulatoryEvents = true
 ): void => {
-  let metrics = calculateRiskMetrics({ state, config, lcrOutflowMultiplier });
+  let metrics = calculateRiskMetrics({ state, config });
   if (config.behaviour.confidenceStateMachine && advanceConfidenceState) {
     stepFundingConfidenceState(state, config, metrics, events);
-    metrics = calculateRiskMetrics({ state, config, lcrOutflowMultiplier });
+    metrics = calculateRiskMetrics({ state, config });
   }
 
   state.risk.riskMetrics = metrics;

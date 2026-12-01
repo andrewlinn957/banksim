@@ -86,6 +86,5 @@ export default function LcrDashboard({state,config,history}:{state:BankState;con
    ['L1 unadjusted',formatCurrency(d.c76.unadjustedLevel1)],['L1 collateral 30-day outflows',formatCurrency(d.c76.level1Collateral30dOutflows)],['L1 collateral 30-day inflows',formatCurrency(d.c76.level1Collateral30dInflows)],['Secured cash 30-day outflows',formatCurrency(d.c76.securedCash30dOutflows)],['Secured cash 30-day inflows',formatCurrency(d.c76.securedCash30dInflows)],['L1 adjusted',formatCurrency(d.c76.adjustedLevel1)],['Excess liquid assets',formatCurrency(d.c76.excessLiquidAssets)],['Liquidity buffer',formatCurrency(d.c76.liquidityBuffer)],
   ]}/>
  </aside>
- <section className="capital-card lcr-history-note"><h3>Management stress view</h3><p className="muted">Management stress estimate: {ratioText(state.risk.riskMetrics.managementLcr??state.risk.riskMetrics.lcr)}. This uses behavioural stress assumptions and is separate from the reported COR011 LCR.</p></section>
  </div>;
 }

@@ -8,7 +8,6 @@ export const DEFAULT_FEATURE_FLAGS: EngineFeatureFlags = {
   costDecomposition: true,
   fundingLadder: true,
   ifrs9Staging: true,
-  liquidityDynamics: true,
   irrbbHedges: true,
   securitiesAccounting: true,
   capitalPolicy: true,
@@ -47,7 +46,6 @@ export const applyFeatureFlagsToConfig = (
     behaviour: {
       ...config.behaviour,
       costModel: flags.costDecomposition ? config.behaviour.costModel : undefined,
-      liquidityDynamics: flags.liquidityDynamics ? config.behaviour.liquidityDynamics : undefined,
       irrbb: flags.irrbbHedges ? config.behaviour.irrbb : undefined,
       securitiesAccounting: flags.securitiesAccounting ? config.behaviour.securitiesAccounting : undefined,
       concentration: flags.concentrationRisk ? config.behaviour.concentration : undefined,

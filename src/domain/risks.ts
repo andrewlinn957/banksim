@@ -168,8 +168,6 @@ export interface RiskMetrics {
   rwa: number;
   tier1Ratio?: number;
   totalCapitalRatio?: number;
-  managementLcr?: number;
-  managementNsfr?: number;
   leverageExposure: number;
   cet1Ratio: number;
   cet1Requirement: number;
@@ -182,7 +180,6 @@ export interface RiskMetrics {
   leverageRatio: number;
   hqla: number;
   lcr: number;
-  lcrOutflowMultiplier: number;
   depositQualityIndex: number;
   insuredRetailDepositShare?: number;
   largeDepositorShare?: number;
