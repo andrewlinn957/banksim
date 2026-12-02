@@ -96,9 +96,7 @@ export const stepFundingConfidenceState = (
     events.push(
       createSimulationEvent(
         severity,
-        `Market confidence state moved ${current} -> ${nextState} (score ${(metrics.fundingConfidenceScore * 100).toFixed(
-          0
-        )}%, LCR ${(metrics.lcr * 100).toFixed(0)}%, NSFR ${(metrics.nsfr * 100).toFixed(0)}%)`,
+        `Market funding access changed from ${current} to ${nextState}.`,
         ['funding', 'capital']
       )
     );

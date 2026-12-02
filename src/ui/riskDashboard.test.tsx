@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import RiskDashboard from '../components/RiskDashboard';
 import PerformanceReport from '../components/PerformanceReport';
+import TopMetricsPanel from '../components/TopMetricsPanel';
 import { initialState } from '../config/initialState';
 import { baseConfig } from '../config/baseConfig';
 import { buildRiskDashboardData } from '../presentation/reports/risk';
@@ -57,6 +58,41 @@ describe('risk reporting UI', () => {
     expect(html).not.toContain('Prudential dashboard');
     expect(html).not.toContain('Open help');
     expect(html).not.toContain('Mechanics references');
+  });
+
+  it('shows the funding-access state without exposing the underlying confidence score', () => {
+    const state = structuredClone(initialState);
+    state.risk.riskMetrics.fundingConfidenceScore = 0.123456;
+
+    const data = buildRiskDashboardData(state, baseConfig);
+    const accessMetric = data.balanceSheet.find((item) => item.label === 'Funding access');
+
+    expect(accessMetric?.value).toBe('Stable');
+    expect(JSON.stringify(data)).not.toContain('12.35%');
+    expect(JSON.stringify(data)).not.toContain('Funding confidence');
+
+    const panel = renderToStaticMarkup(
+      <TopMetricsPanel
+        riskMetrics={state.risk.riskMetrics}
+        config={baseConfig}
+        gdpGrowthMoM={state.market.gdpGrowthMoM}
+        inflationRate={state.market.inflationRate}
+        unemploymentRate={state.market.unemploymentRate}
+        baseRate={state.market.baseRate}
+        creditSpread={state.market.creditSpread}
+        equity={state.financial.capital.cet1}
+        assets={state.financial.balanceSheet.items.reduce((sum, item) => sum + item.balance, 0)}
+        sharePrice={state.equityMarket.sharePrice}
+        marketCap={state.equityMarket.marketCap}
+        epsTtm={state.equityMarket.epsTtm}
+        peMultiple={state.equityMarket.peMultiple}
+        roe={0}
+        nim={0}
+      />
+    );
+    expect(panel).toContain('Confidence State');
+    expect(panel).not.toContain('Funding Confidence');
+    expect(panel).not.toContain('12.35%');
   });
 
   it('does not render the removed first-year board challenges', () => {

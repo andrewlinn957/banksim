@@ -115,7 +115,7 @@ describe('2026 prudential rules under documented portfolio assumptions', () => {
   it('lets an LCR shortfall recover without declaring legal resolution or game failure', () => {
     const s=cloneBankState(initialState);line(s,A.Gilts).encumbrance.encumberedAmount=line(s,A.Gilts).balance;
     line(s,A.CashReserves).encumbrance.encumberedAmount=line(s,A.CashReserves).balance;
-    computeMetrics(s,baseConfig,1,[]);
+    computeMetrics(s,baseConfig,[]);
     expect(s.risk.compliance.lcrBreached).toBe(true);expect(s.status.hasFailed).toBe(false);
   });
   it('reconciles regulatory contribution tables with the engine', () => {

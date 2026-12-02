@@ -23,7 +23,7 @@ describe('shared player run export', () => {
     const serialized = JSON.stringify(extract);
 
     expect(extract.format).toBe('banksim-run-extract');
-    expect(extract.formatVersion).toBe(6);
+    expect(extract.formatVersion).toBe(7);
     expect(extract.run.decisions).toEqual([]);
     expect(serialized).not.toContain('PRIVATE-CONFIG-MARKER');
     expect(serialized).not.toContain('PRIVATE-ECL-CONFIG-MARKER');

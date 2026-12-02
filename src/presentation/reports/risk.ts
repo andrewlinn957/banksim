@@ -91,7 +91,7 @@ export const buildRiskDashboardData = (state: BankState, config: SimulationConfi
       metric('EVE +100bp', formatCurrency(risk.eveSensitivity100bp), undefined, 'info'),
       metric('Funding ≤3m', formatCurrency(risk.fundingMaturing3m)),
       metric('Funding ≤12m', formatCurrency(risk.fundingMaturing12m)),
-      metric('Funding confidence', formatPct(risk.fundingConfidenceScore), titleCase(risk.fundingConfidenceState), fundingTone(risk.fundingConfidenceState)),
+      metric('Funding access', titleCase(risk.fundingConfidenceState), 'Funding-access regime.', fundingTone(risk.fundingConfidenceState)),
       metric('Largest sector', formatPct(risk.sectorConcentration), undefined, limitTone(risk.sectorConcentration, config.riskLimits.concentration.maxSingleSectorShare)),
       metric('Largest geography', formatPct(risk.geographyConcentration), undefined, limitTone(risk.geographyConcentration, config.riskLimits.concentration.maxSingleGeographyShare)),
     ],

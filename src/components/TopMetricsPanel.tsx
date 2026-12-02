@@ -164,15 +164,6 @@ const TopMetricsPanel = ({
           label="Confidence State"
           value={confidenceStateLabel}
           helper="Funding-access regime."
-          tooltip={`Current confidence score ${formatPct(riskMetrics.fundingConfidenceScore)}.`}
-          helpSectionId="confidence-state-machine"
-          onNavigateHelp={onNavigateHelp}
-        />
-        <Metric
-          label="Funding Confidence"
-          value={formatPct(riskMetrics.fundingConfidenceScore)}
-          helper="Market confidence proxy."
-          tooltip={`Higher score improves rollover access. Current state ${confidenceStateLabel}.`}
           helpSectionId="confidence-state-machine"
           onNavigateHelp={onNavigateHelp}
         />
