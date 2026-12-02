@@ -16,7 +16,7 @@ test('export distinguishes earnings bases and reconciles opening capital and com
   });
   await page.goto('/');
   const opening = await readExport(page);
-  expect(opening.formatVersion).toBe(6);
+  expect(opening.formatVersion).toBe(7);
   expect(opening.run.opening.share.ttmEps).toBeNull();
   expect(opening.run.opening.share.smoothedAnnualisedEps).toBeGreaterThan(0);
   expect(opening.run.series.keys.smoothedAnnualisedEps).toContain('smoothed annualised');
