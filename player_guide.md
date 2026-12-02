@@ -158,7 +158,7 @@ Main state buckets:
 - Capital (`cet1`, `at1`, `accumulatedOCI`)
 - Income statement and cash-flow statement
 - Risk metrics and compliance
-- Behavioral state (deposit franchise, underwriting, funding confidence)
+- Behavioral state (customer retention, underwriting, funding confidence)
 - Loan cohorts and workout buckets
 - Funding maturity ladders
 - Equity market state (`sharePrice`, `marketCap`, `epsTtm`, `peMultiple`)
@@ -194,7 +194,6 @@ Capital:
 - OCI: GBP 0.017bn
 
 Behavior start:
-- Deposit franchise strength: 0.70
 - Reputation: 0.84
 - Confidence state: initialized from metrics
 
@@ -306,7 +305,7 @@ Effects:
 - Increases gilt repo haircut.
 
 `idiosyncraticRun`
-- Multiplies LCR customer-deposit outflow multiplier.
+- Triggers an immediate deposit withdrawal; the scenario multiplier scales the amount withdrawn.
 - Immediate one-off deposit withdrawal:
   - runoffRate = `baseRunOffRate + incrementalRate * max(0, outflowMultiplier-1)`, capped by `maxRunOffRate`
   - cash is paid pro-rata by product until exhausted
@@ -336,7 +335,7 @@ Growth formula components:
 - policy-rate gap term
 - competitor relative-rate term
 - convex underpricing penalty with duration multiplier
-- reacquisition drag when franchise is weak
+- deposit reacquisition drag after customer churn
 
 Growth is clamped by config:
 - min deposit growth per step
@@ -347,8 +346,8 @@ Cash treatment:
 - Deposit shrink is cash outflow; unmet outflows fail the bank.
 
 Additional state updates:
-- deposit stability index (per product)
-- deposit franchise strength (aggregate drift)
+- deposit stability evolves by product
+- customer retention dynamics evolve over time
 
 ### Deposit mix migration
 
@@ -619,34 +618,15 @@ HQLA:
 - unencumbered assets times level factors (L1=1, L2A=0.85, L2B=0.5)
 
 LCR:
-- outflows: liability balances * outflow rates
-- customer-deposit outflows scaled by liquidity outflow multiplier
+- outflows: liability balances * prescribed outflow rates
 - inflows capped at 75% of outflows
 - `lcr = hqla / netOutflows`
 
 NSFR:
 - ASF starts with adjusted CET1 + AT1
-- liability ASF factors, customer deposit ASF scaled by asfMultiplier
+- prescribed liability ASF factors
 - RSF from asset RSF factors
 - `nsfr = asf / rsf`
-
-## 21.4 Liquidity dynamics multipliers
-
-Derived from:
-- recession regime
-- franchise weakness
-- deposit quality weakness
-
-Outputs:
-- deposit outflow multiplier
-- inflow multiplier
-- ASF multiplier
-
-## 21.5 Deposit quality index
-
-Weighted average of per-product deposit stability index:
-- clamped roughly to [0.4, 1.1]
-- used in liquidity/funding stress channels
 
 ## 21.6 Funding confidence score and state
 
@@ -654,8 +634,7 @@ Funding stress index blends:
 - liquidity stress
 - NSFR stress
 - capital stress
-- franchise stress
-- deposit quality stress
+- customer-funding composition and stability
 - maturity stress (funding maturing vs ASF)
 
 `fundingConfidenceScore = clamp(1 - fundingStressIndex, 0, 1)`
@@ -722,8 +701,7 @@ Each step:
 - compute profitability score (ROE proxy vs cost of equity)
 - compute capital score (CET1 and leverage headroom)
 - compute macro score (GDP, unemployment, credit spread)
-- compute franchise score
-- combine weighted score -> implied P/E
+- combine the model inputs -> implied P/E
 - fair price = P/E * EPS floor-adjusted
 - actual price mean-reverts toward fair price
 

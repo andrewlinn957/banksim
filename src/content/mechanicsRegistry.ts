@@ -81,13 +81,12 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     whyItMatters:
       'A higher rate can grow deposits and improve funding. A higher rate also increases interest expense. A low rate can cause customers to leave.',
     driverSummary: [
-      'Retail current accounts balances respond to the price gap and franchise strength.',
+      'Retail current accounts balances respond to the price gap and customer-retention dynamics.',
       'A negative price gap increases churn if it stays in place for several months.',
-      'Weak franchise strength and poor deposit quality can increase deposit runoff in stress.',
-      'A high insured retail share and a low large-depositor share improve deposit quality.',
+      'Deposit mix, customer concentration and the insured share affect funding stability.',
     ],
     formula: 'Deposit price gap = your deposit rate - competitor deposit rate',
-    relatedMetrics: [metric('Deposit quality'), metric('Funding confidence'), metric('LCR'), metric('NSFR')],
+    relatedMetrics: [metric('Funding confidence'), metric('LCR'), metric('NSFR')],
     relatedActions: [action('Retail current account rate'), action('SME/business deposit offer')],
   },
   {
@@ -228,7 +227,6 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
       'LCR increases when HQLA increases or stressed net outflows decrease.',
       'The LCR inflow cap is 75% of outflows.',
       'NSFR increases when available stable funding increases or required stable funding decreases.',
-      'The game also calculates management-stress versions of LCR and NSFR.',
     ],
     formula: 'LCR = HQLA / [Outflows - min(Inflows, 75% × Outflows)]\nNSFR = ASF / RSF',
     thresholds: [
@@ -237,7 +235,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
       { label: 'Current LCR', value: ctx.formatted.currentLcr ?? 'N/A' },
       { label: 'Current NSFR', value: ctx.formatted.currentNsfr ?? 'N/A' },
     ],
-    relatedMetrics: [metric('HQLA'), metric('LCR'), metric('NSFR'), metric('Deposit quality')],
+    relatedMetrics: [metric('HQLA'), metric('LCR'), metric('NSFR')],
   },
   {
     id: 'irrbb-and-swaps',
@@ -326,8 +324,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     whyItMatters:
       'A bank can enter funding stress before it runs out of cash. The confidence state gives an early warning of this problem.',
     driverSummary: [
-      'Management LCR and management NSFR affect funding confidence.',
-      'CET1 headroom, franchise strength, deposit quality, and funding maturities also affect it.',
+      'Prescribed LCR and NSFR, CET1 headroom, customer funding composition and funding maturities affect it.',
       'Large uninsured or concentrated deposits can reduce confidence.',
       'The game can downgrade confidence quickly. An upgrade needs sustained improvement.',
     ],
@@ -338,7 +335,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
       { label: 'LCR watch gate', value: ctx.formatted.confidenceHardLcrWatch },
       { label: 'LCR stressed gate', value: ctx.formatted.confidenceHardLcrStressed },
     ],
-    relatedMetrics: [metric('Funding confidence'), metric('Funding stress index'), metric('Deposit quality')],
+    relatedMetrics: [metric('Funding confidence'), metric('Funding stress index')],
   },
   {
     id: 'risk-appetite',
@@ -393,12 +390,12 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     category: 'Market & Reports',
     title: 'Share price',
     plainDescription:
-      'The game estimates share price from earnings, capital headroom, the economy, and franchise strength. It uses a bounded price-to-earnings framework.',
+      'The game estimates share price from earnings, capital headroom and the economy. It uses a bounded price-to-earnings framework.',
     whyItMatters:
       'A safe bank can still destroy shareholder value. A high share price also does not prove that the bank is safe.',
     driverSummary: [
       'Higher sustainable earnings can increase fair value.',
-      'Weak capital headroom or franchise strength can reduce fair value.',
+      'Weak capital headroom can reduce fair value.',
       'New equity can dilute existing shares because the issue price can include a discount.',
       'The market price moves toward model fair value over time.',
     ],

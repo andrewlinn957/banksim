@@ -237,7 +237,7 @@ describe('Loan cohort engine', () => {
     const dtYears = 1 / 12;
 
     const accruals = accruePnL(state, dtYears);
-    const shockEffects: ShockApplicationResult = { pdMultiplier: 1, lgdMultiplier: 1, lcrOutflowMultiplier: 1, extraLosses: {} };
+      const shockEffects: ShockApplicationResult = { pdMultiplier: 1, lgdMultiplier: 1, extraLosses: {} };
     const losses = recogniseLosses(state, config, shockEffects, cohortRes.recognizedLoanLosses);
 
     const cashBeforeClose = cash.balance;

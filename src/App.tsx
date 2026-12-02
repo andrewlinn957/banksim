@@ -163,12 +163,6 @@ const App = () => {
   const roe = totalEquity > 0 ? bankState.financial.incomeStatement.netIncome * 12 / totalEquity : 0;
   const nim = totalAssets > 0 ? bankState.financial.incomeStatement.netInterestIncome * 12 / totalAssets : 0;
 
-  const previousFranchiseStrength =
-    stateHistory.length >= 2 ? stateHistory[stateHistory.length - 2].behaviour.depositFranchiseStrength : null;
-  const franchiseDeltaMoM =
-    previousFranchiseStrength === null
-      ? null
-      : bankState.behaviour.depositFranchiseStrength - previousFranchiseStrength;
   const activeScenario = useMemo(
     () => scenarios.find((s) => s.id === activeScenarioId) ?? null,
     [activeScenarioId]

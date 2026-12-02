@@ -163,14 +163,14 @@ export const buildPreRunGuardrails = (inputs: GuardrailInputs): PreRunGuardrail[
     competitorCorpDeposit - corpDepositRate >= 0.009;
   if (
     (retailUnderpricing || corpUnderpricing) &&
-    (metrics.depositQualityIndex < 0.95 || metrics.fundingConfidenceScore < 0.62)
+    metrics.fundingConfidenceScore < 0.62
   ) {
     maybePush(guardrails, {
       id: 'deposit-runoff-risk',
       severity: 'warning',
       title: 'Deposit runoff risk from underpricing',
       reason:
-        'Deposit rates appear below competitor levels while deposit quality/confidence is soft, which can accelerate churn and runoff.',
+        'Deposit rates appear below competitor levels while funding confidence is soft, which can accelerate churn and runoff.',
       mitigation:
         'Close rate gaps selectively (especially stickier books first) and stabilize franchise before pushing margins.',
       helpSectionId: 'deposit-behaviour',

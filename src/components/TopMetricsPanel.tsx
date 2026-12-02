@@ -23,8 +23,6 @@ interface Props {
   peMultiple: number;
   roe: number;
   nim: number;
-  depositFranchiseStrength: number;
-  depositFranchiseDeltaMoM: number | null;
   onNavigateHelp?: (sectionId: string) => void;
 }
 
@@ -46,8 +44,6 @@ const TopMetricsPanel = ({
   peMultiple,
   roe,
   nim,
-  depositFranchiseStrength,
-  depositFranchiseDeltaMoM,
   onNavigateHelp,
 }: Props) => {
   const cet1HardDistance = riskMetrics.cet1Ratio - config.riskLimits.minCet1Ratio;
@@ -165,34 +161,11 @@ const TopMetricsPanel = ({
 
       <MetricGroup title="Franchise">
         <Metric
-          label="Deposit Quality"
-          value={formatPct(riskMetrics.depositQualityIndex)}
-          helper="Stability score of customer deposits."
-        />
-        <Metric
           label="Confidence State"
           value={confidenceStateLabel}
           helper="Funding-access regime."
-          tooltip={`Current confidence score ${formatPct(riskMetrics.fundingConfidenceScore)}.`}
           helpSectionId="confidence-state-machine"
           onNavigateHelp={onNavigateHelp}
-        />
-        <Metric
-          label="Funding Confidence"
-          value={formatPct(riskMetrics.fundingConfidenceScore)}
-          helper="Market confidence proxy."
-          tooltip={`Higher score improves rollover access. Current state ${confidenceStateLabel}.`}
-          helpSectionId="confidence-state-machine"
-          onNavigateHelp={onNavigateHelp}
-        />
-        <Metric
-          label="Deposit Franchise"
-          value={formatPct(depositFranchiseStrength)}
-          helper={
-            depositFranchiseDeltaMoM === null
-              ? 'Long-run behavioural franchise score.'
-              : `MoM ${formatSignedPct(depositFranchiseDeltaMoM)} from repricing and churn effects.`
-          }
         />
       </MetricGroup>
 

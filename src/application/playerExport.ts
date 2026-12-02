@@ -301,7 +301,7 @@ export const buildPlayerRunExtract = ({ bankState, stateHistory, simConfig, time
     creditSpreadPct: stateHistory.map((state, index) => index === 0 || !state.periodFlows?.shareValuation ? null : roundPrecise(state.periodFlows.shareValuation.creditSpread * 100)),
   };
   const valuationDiagnostics = {
-    legend: '[opening EPS, annualised period EPS, smoothing alpha, smoothed annualised EPS, BVPS, ROE proxy %, cost of equity %, profitability score, CET1 headroom pp, leverage headroom pp, capital score, macro score, deposit franchise, franchise score, weighted profitability, weighted capital, weighted macro, weighted franchise, raw weighted score, absolute-weight denominator, normalized score, model PE, model PB, stressed EPS, earnings value, book value, earnings reliability, earnings weight, book weight, pre-stress fair value, capital discount, failure discount, fair value, prior price, unconstrained price, max move factor, closing share price, quoted PE (price / unrounded smoothed EPS)]',
+    legend: '[opening EPS, annualised period EPS, smoothing alpha, smoothed annualised EPS, BVPS, ROE proxy %, cost of equity %, profitability score, CET1 headroom pp, leverage headroom pp, capital score, macro score, weighted profitability, weighted capital, weighted macro, raw weighted score, absolute-weight denominator, normalized score, model PE, model PB, stressed EPS, earnings value, book value, earnings reliability, earnings weight, book weight, pre-stress fair value, capital discount, failure discount, fair value, prior price, unconstrained price, max move factor, closing share price, quoted PE (price / unrounded smoothed EPS)]',
     rows: stateHistory.map((state, index) => {
       const v = state.periodFlows?.shareValuation;
       if (index === 0 || !v) return null;
@@ -309,8 +309,7 @@ export const buildPlayerRunExtract = ({ bankState, stateHistory, simConfig, time
         v.epsTtmOpening, v.annualisedEps, v.epsAlpha, v.epsTtm, v.bvps,
         v.roeProxy * 100, v.costOfEquity * 100, v.profitabilityScore,
         v.cet1Headroom * 100, v.leverageHeadroom * 100, v.capitalScore,
-        v.macroScore, v.franchiseStrength, v.franchiseScore,
-        v.weightedProfitability, v.weightedCapital, v.weightedMacro, v.weightedFranchise,
+        v.weightedProfitability, v.weightedCapital, v.weightedMacro,
         v.rawWeightedScore, v.scoreWeightDenominator, v.normalizedScore,
         v.modelPe, v.modelPb, v.stressedEarningsBase, v.earningsValue, v.bookValue,
         v.earningsReliability, v.earningsWeight, v.bookWeight, v.fairValueBeforeStress,
@@ -321,7 +320,7 @@ export const buildPlayerRunExtract = ({ bankState, stateHistory, simConfig, time
   };
   const extract = {
     format: 'banksim-run-extract',
-    formatVersion: 6,
+    formatVersion: 7,
     filename: `banksim-run-${bankState.time.date.toISOString().slice(0, 10)}.json`,
     prompt: 'Put the supervisor in the bank executive’s seat. Explain the business model the board is pursuing—products, customers, funding, pricing, growth and returns—using recorded plans and decisions; label inferred aims. Choose 2–3 turning points and trace each decision or shock through volumes, prices, margins and cash flows to profit, balance sheet, capital, liquidity and valuation. Show board priorities and trade-offs: growth vs margin, risk vs return, funding cost vs stability, dividends vs resilience. Use dated figures to explain accounting and prudential consequences. Reconcile gross/net loans and ECL, provision charges vs write-offs, CET1/RWA, leverage, LCR/NSFR and dividends where possible; flag gaps. Separate facts from interpretation; timing alone does not prove cause. Distinguish model P/E, quoted P/E, smoothed annualised EPS and TTM EPS where available. End with three strategic business-model lessons for supervisors about choice, execution and resilience, and the evidence to seek.',
     run: {
@@ -354,11 +353,11 @@ export const buildPlayerRunExtract = ({ bankState, stateHistory, simConfig, time
           rows: stateHistory.map(s => s.equityMarket.trailingEarningsMonths ? [s.equityMarket.trailingEarningsMonths, (s.equityMarket.trailingNetIncome ?? 0) / 1e6, (s.equityMarket.trailingCommonIncome ?? 0) / 1e6, (s.equityMarket.trailingWeightedAverageShares ?? 0) / 1e6].map(roundPrecise) : null),
         },
         valuationRiskDiagnostics: {
-          legend: '[base cost of equity %, spread premium pp, uncertainty premium pp, capital-risk premium pp, profitability signal, capital signal, macro signal, franchise signal, earnings volatility, downside surprise, total uncertainty, abnormal-earnings persistence, persistent EPS, discount-rate factor, distributable-capital proxy £m, excess capital/share]',
+          legend: '[base cost of equity %, spread premium pp, uncertainty premium pp, capital-risk premium pp, profitability signal, capital signal, macro signal, earnings volatility, downside surprise, total uncertainty, abnormal-earnings persistence, persistent EPS, discount-rate factor, distributable-capital proxy £m, excess capital/share]',
           rows: stateHistory.map((state, index) => {
             const v = state.periodFlows?.shareValuation;
             if (index === 0 || v?.baseCostOfEquity === undefined) return null;
-            return [v.baseCostOfEquity * 100, v.creditSpreadPremium * 100, v.uncertaintyPremium * 100, v.capitalRiskPremium * 100, v.profitabilitySignal, v.capitalSignal, v.macroSignal, v.franchiseSignal, v.earningsVolatility, v.earningsDownsideSurprise, v.earningsUncertainty, v.earningsPersistence, v.persistentEps, v.discountRateFactor, v.distributableCapitalProxy / 1e6, v.excessCapitalPerShare].map(roundPrecise);
+            return [v.baseCostOfEquity * 100, v.creditSpreadPremium * 100, v.uncertaintyPremium * 100, v.capitalRiskPremium * 100, v.profitabilitySignal, v.capitalSignal, v.macroSignal, v.earningsVolatility, v.earningsDownsideSurprise, v.earningsUncertainty, v.earningsPersistence, v.persistentEps, v.discountRateFactor, v.distributableCapitalProxy / 1e6, v.excessCapitalPerShare].map(roundPrecise);
           }),
         },
         values: {
@@ -441,7 +440,7 @@ export const buildPlayerRunExtract = ({ bankState, stateHistory, simConfig, time
         creditVintageLegend: '[product, origination year or pre-run, originations £m, gross defaults £m, recovery cash £m, realised workout losses £m, cumulative gross-default rate %]; pre-run denominator is opening gross exposure.',
       },
       shareValuationModel: {
-        formula: 'Signals for ROE versus variable cost of equity, capital headroom, macro conditions and deposit franchise use softsign x/(1+abs(x)), then a normalized weighted score sets PE and PB via neutral multiple * exp(sensitivity * score), with explicit multiple caps. Cost of equity = clamp(base + spread beta*(credit spread-neutral) + uncertainty premium*uncertainty/(1+uncertainty) + capital-shortfall premium*max(0,-capital score)). Uncertainty = rolling annualised common-EPS volatility / max(EPS floor,abs(mean)) + downside surprise against opening smoothed EPS. Persistence = 1/(1+sensitivity*uncertainty); it fades positive abnormal earnings above costOfEquity*BVPS. Earnings value = stressed persistent EPS * model PE * base/current cost of equity. Reliability = EPS-level reliability/(1+uncertainty); unreliable earnings shift weight to book. Capital headroom above CET1/leverage targets is valued at par; remaining common book is valued at model PB. That headroom is a valuation proxy, not legal distributable reserves. Blend earnings and book components, apply breach/failure discounts and price floor; price mean-reverts subject to a move cap. These are configurable game assumptions, not an estimated market valuation model. Quoted PE is price/EPS and can rise when EPS collapses even as model PE falls.',
+        formula: 'Signals for ROE versus variable cost of equity, capital headroom and macro conditions use softsign x/(1+abs(x)), then a normalized weighted score sets PE and PB via neutral multiple * exp(sensitivity * score), with explicit multiple caps. Cost of equity = clamp(base + spread beta*(credit spread-neutral) + uncertainty premium*uncertainty/(1+uncertainty) + capital-shortfall premium*max(0,-capital score)). Uncertainty = rolling annualised common-EPS volatility / max(EPS floor,abs(mean)) + downside surprise against opening smoothed EPS. Persistence = 1/(1+sensitivity*uncertainty); it fades positive abnormal earnings above costOfEquity*BVPS. Earnings value = stressed persistent EPS * model PE * base/current cost of equity. Reliability = EPS-level reliability/(1+uncertainty); unreliable earnings shift weight to book. Capital headroom above CET1/leverage targets is valued at par; remaining common book is valued at model PB. That headroom is a valuation proxy, not legal distributable reserves. Blend earnings and book components, apply breach/failure discounts and price floor; price mean-reverts subject to a move cap. These are configurable game assumptions, not an estimated market valuation model. Quoted PE is price/EPS and can rise when EPS collapses even as model PE falls.',
       },
       decisionLegend: {
         tuple: '[elapsed month, action tuples, shock tuples]; elapsed month 1 is the first simulated month.',
