@@ -93,8 +93,8 @@ const App = () => {
   const [selectedAttributionLine, setSelectedAttributionLine] = useState<AttributionLineSelection | null>(null);
   const [extractStatus, setExtractStatus] = useState<'idle'|'copied'|'failed'>('idle');
   const responsibleDepartment:Department = bankState.risk.riskMetrics.internalCet1Headroom<0 || bankState.risk.riskMetrics.cet1Ratio<=bankState.risk.riskMetrics.cet1Requirement || bankState.risk.riskMetrics.praBufferBreached || bankState.risk.compliance.ownFundsBreached || bankState.risk.riskMetrics.leverageRatio<=Math.max(simConfig.riskLimits.minLeverageRatio,bankState.behaviour.riskAppetite?.leverage??simConfig.riskLimits.minLeverageRatio*1.05) ? 'Capital':'Treasury';
-  const openDepartment = (department: Department) => { clock.stop('Paused for a policy decision.'); setReportOriginDepartment(null); setActiveDepartment(department); setIsActionsOpen(true); setActiveTab('Boardroom'); };
-  const goToBoardroom = () => { clock.stop(); setReportOriginDepartment(null); setIsActionsOpen(false); setActiveTab('Boardroom'); };
+  const openDepartment = (department: Department) => { setReportOriginDepartment(null); setActiveDepartment(department); setIsActionsOpen(true); setActiveTab('Boardroom'); };
+  const goToBoardroom = () => { setReportOriginDepartment(null); setIsActionsOpen(false); setActiveTab('Boardroom'); };
   const openReport = (tab: string, metric?: RegulatoryMetric, origin: Department|null = null) => { setIsActionsOpen(false); setReportOriginDepartment(origin); if(tab==='Regulatory'&&metric)setRegulatoryMetric(metric); setActiveTab(tab); };
 
   const startClock = (months: number) => clock.start(months);
@@ -278,8 +278,7 @@ const App = () => {
 
   clockTickRef.current = () => handleRunNextMonth(true);
 
-  // Opening a department is a deliberate policy-decision pause; timer/visibility coordination lives in useSimulationClock.
-  useEffect(() => { if (isActionsOpen) { clock.stop(); setActiveTab('Boardroom'); } }, [isActionsOpen, clock.stop]);
+  // Screen navigation does not pause the run. Editing a policy still pauses in its onChange handler.
 
   const handleSaveCurrentRun = () => {
     const record = runSession.saveCurrent({
