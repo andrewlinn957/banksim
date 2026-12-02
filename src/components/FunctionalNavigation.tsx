@@ -66,7 +66,6 @@ export default function FunctionalNavigation({
       </div>
       <div className="functional-nav-group functional-nav-group-secondary">
         <span className="functional-nav-label">Review</span>
-        <button className={`functional-nav-button ${activeTab === 'Scenarios' ? 'active' : ''}`} onClick={() => onReport('Scenarios')}>Scenarios</button>
         <button className={`functional-nav-button ${activeTab === 'Past games' ? 'active' : ''}`} onClick={() => onReport('Past games')}>Past games</button>
         <button className={`functional-nav-button ${activeTab === 'Help' ? 'active' : ''}`} onClick={() => onReport('Help')}>Help</button>
       </div>

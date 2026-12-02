@@ -1,31 +1,24 @@
 import { expect, test } from '@playwright/test';
 
-test('scenario briefing, objectives and progress are available to the player', async ({ page }) => {
+test('scenario entry point is hidden from the player navigation', async ({ page }) => {
   await page.goto('/');
   const areas = page.getByRole('navigation', { name: 'Bank areas' });
-  await areas.getByRole('button', { name: 'Scenarios', exact: true }).click();
+  await expect(areas.getByRole('button', { name: 'Scenarios', exact: true })).toHaveCount(0);
+  await expect(page.locator('.scenario-briefing')).toHaveCount(0);
+});
 
-  await page.getByRole('group', { name: 'Choose a scenario' })
-    .getByRole('button', { name: /The supervisory review/ }).click();
-
-  const briefing = page.locator('.scenario-briefing');
-  await expect(briefing).toContainText('Pillar 2A 1.5%; PRA buffer 1%.');
-  await expect(briefing).toContainText('Check capital headroom before setting distributions.');
-  await expect(briefing).toContainText('Month 4');
-  await expect(briefing).toContainText('Month 7');
-  await briefing.getByRole('button', { name: 'Start scenario', exact: true }).click();
-
-  await areas.getByRole('button', { name: 'Scenarios', exact: true }).click();
-  const run = page.getByRole('region', { name: 'Current run: The supervisory review' });
-  await expect(run).toBeVisible();
-  await expect(run).toContainText('Month 0 of 12');
-  await expect(run.getByRole('columnheader', { name: 'Objective' })).toBeVisible();
-  await expect(run.getByRole('row', { name: /Finish with CET1 above 14%/ })).toBeVisible();
-  await expect(run.getByRole('row', { name: /Keep liquidity available/ })).toBeVisible();
-  await expect(run.getByRole('row', { name: /Keep stable funding/ })).toBeVisible();
-
-  await page.getByLabel('Advance time').selectOption('month');
+test('continuous playback continues when the player changes screen', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Advance time').selectOption('auto');
+  const initialDate = await page.locator('.clock-date span').textContent();
   await page.getByRole('button', { name: '▶ Run', exact: true }).click();
-  await areas.getByRole('button', { name: 'Scenarios', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Current run: The supervisory review' })).toContainText('Month 1 of 12');
+
+  const areas = page.getByRole('navigation', { name: 'Bank areas' });
+  await areas.getByRole('button', { name: 'Treasury & Funding', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Pause simulation' })).toBeEnabled();
+  await expect(page.getByRole('status')).toContainText('Running continuously');
+
+  await expect.poll(async () => page.locator('.clock-date span').textContent(), { timeout: 5000 })
+    .not.toBe(initialDate);
+  await page.getByRole('button', { name: 'Pause simulation' }).click();
 });

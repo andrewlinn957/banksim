@@ -122,7 +122,7 @@ for (const profile of profiles) {
         await expectNoDocumentOverflow(page, `${report} report without redundant breadcrumb`);
       }
 
-      for (const tab of ['Risk & Regulatory', 'Scenarios', 'Past games', 'Help'] as const) {
+      for (const tab of ['Risk & Regulatory', 'Past games', 'Help'] as const) {
         await page.goto('/');
         await page
           .getByRole('navigation', { name: 'Bank areas' })
