@@ -1,0 +1,29 @@
+services:
+  banksim-public-saves:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.public-saves
+    restart: unless-stopped
+    init: true
+    environment:
+      BANKSIM_PUBLIC_SAVE_ORIGIN: https://andrewlinn957.github.io
+    ports:
+      - 127.0.0.1:3001:3001
+    volumes:
+      - public-saves-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  public-saves-data:
+    name: banksim-public-saves-data

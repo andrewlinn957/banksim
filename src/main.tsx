@@ -1,6 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import App from './App';
+import BrowserGame from './ui/BrowserGame';
 import './styles.css';
 import './capitalDashboard.css';
 import './capitalDashboardTooltips.css';
@@ -15,6 +15,6 @@ if (!root) {
 
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
-    <App />
+    <BrowserGame />
   </React.StrictMode>
 );

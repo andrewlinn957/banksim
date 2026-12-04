@@ -32,6 +32,8 @@ jobs:
       - run: npm run test:fast && npm run test:regression
       - run: npm run typecheck
       - run: npm run build
+        env:
+          VITE_BANKSIM_SAVE_API_URL: ${{ vars.BANKSIM_SAVE_API_URL }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

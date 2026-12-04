@@ -20,6 +20,8 @@
     "server:dev": "tsx server/main.ts",
     "server:build": "esbuild server/main.ts --bundle --platform=node --format=esm --target=node24 --packages=external --outfile=dist-server/server.js",
     "server:start": "node dist-server/server.js",
+    "public-saves:build": "esbuild server/publicSavesMain.ts --bundle --platform=node --format=esm --target=node24 --packages=external --outfile=dist-server/public-saves.js",
+    "public-saves:start": "node dist-server/public-saves.js",
     "client:build": "npm --prefix evaluation-client run build",
     "client:typecheck": "npm --prefix evaluation-client run typecheck",
     "test:client": "vitest run evaluation-client/test",

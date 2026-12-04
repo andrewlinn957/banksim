@@ -7,13 +7,14 @@ import { applySafetyPauseToggle } from '../application/playerTime';
 interface UseSimulationClockArgs {
   canRun: boolean;
   onTick: () => void;
+  restoredSafetyPause?: boolean;
 }
 
-export const useSimulationClock = ({ canRun, onTick }: UseSimulationClockArgs) => {
+export const useSimulationClock = ({ canRun, onTick, restoredSafetyPause }: UseSimulationClockArgs) => {
   const [autoRemaining, setAutoRemaining] = useState<number | null>(null);
   const [clockSpeed, setClockSpeed] = useState(1500);
-  const [pauseReason, setPauseReason] = useState('Ready. Set your policy, then run a quarter.');
-  const [safetyPause, setSafetyPauseState] = useState(true);
+  const [pauseReason, setPauseReason] = useState(restoredSafetyPause === undefined ? 'Ready. Set your policy, then run a quarter.' : `Saved game restored. Simulation paused.${restoredSafetyPause ? '' : ' Safety pauses are OFF.'}`);
+  const [safetyPause, setSafetyPauseState] = useState(restoredSafetyPause ?? true);
   const [safetyDisableArmed, setSafetyDisableArmed] = useState(false);
   // Continuous mode uses Infinity for the remaining period. Because Infinity - 1 is still
   // Infinity, this sequence explicitly re-arms the timer after every automatic close.
