@@ -69,7 +69,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
       'Safety pauses can stop a run when the bank needs attention.',
       'Browser autosave remembers the active game in this browser, including the current decisions, queued transactions and history. Returning to the game restores it paused. Clearing browser storage removes the local save.',
       'Settings → Generate save code saves an online snapshot, if the save service is configured. Keep the code private: anyone who has it can load the snapshot. Codes expire after 365 days and are not updated when you continue playing.',
-      'Settings → Load save code restores the snapshot and replaces the browser autosave after confirmation. New game starts a fresh bank after confirmation; earlier online codes remain usable.',
+      'Settings → Load save code restores the snapshot and replaces the browser autosave after confirmation. New game in the main header starts a fresh bank after confirmation; earlier online codes remain usable.',
       'Save run for comparison adds a run to Past games within the current browser session. Replay checks its recorded actions and shocks against the opening state. Export run copies a JSON record for analysis, not for resuming a game.',
     ],
   },

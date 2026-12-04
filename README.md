@@ -215,7 +215,7 @@ GitHub Actions runs the fast tests, regression tests, type check and production 
 
 ## Saved games
 
-The browser automatically keeps one active game in IndexedDB, including policies, queued transactions, history and the scenario. Reloading restores it paused. Settings → New game replaces that save after confirmation. Save run for comparison and Export run remain separate analysis features.
+The browser automatically keeps one active game in IndexedDB, including policies, queued transactions, history and the scenario. Reloading restores it paused. The New game button in the main header replaces that save after confirmation. Save run for comparison and Export run remain separate analysis features.
 
 Optional short online save codes require a separate public save service. See [public save service deployment](deploy/public-saves.md). The GitHub Pages build uses the repository Actions variable `BANKSIM_SAVE_API_URL`; without it online code generation/loading displays an unavailable message. Browser autosave requires no server. Never expose the evaluation API or its database for public saves.
 
