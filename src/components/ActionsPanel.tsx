@@ -74,10 +74,10 @@ const percentageDisplay = (raw: string): string => {
   return raw;
 };
 
-const PercentageField = ({label,hint,field,state,update,disabled,error,max=100}:{label:string;hint:string;field:keyof ActionFormState;state:ActionFormState;update:(key:keyof ActionFormState,value:string)=>void;disabled?:boolean;error?:string;max?:number}) => (
+const PercentageField = ({label,hint,field,state,update,disabled,error}:{label:string;hint:string;field:keyof ActionFormState;state:ActionFormState;update:(key:keyof ActionFormState,value:string)=>void;disabled?:boolean;error?:string}) => (
   <label className="field">
     <strong>{label}</strong>
-    <div className="input-with-suffix"><input type="number" inputMode="decimal" step="0.01" min="0" max={max} value={percentageDisplay(state[field])} disabled={disabled} aria-invalid={!!error} onChange={e=>{if(e.target.value!=='')update(field,`${e.target.value}%`);}}/><span aria-hidden="true">%</span></div>
+    <div className="input-with-suffix"><input type="text" inputMode="decimal" value={percentageDisplay(state[field])} disabled={disabled} aria-invalid={!!error} onChange={e=>update(field,`${e.target.value}%`)}/><span aria-hidden="true">%</span></div>
     {hint&&<small>{hint}</small>}
     {error&&<span role="alert">{error}</span>}
   </label>

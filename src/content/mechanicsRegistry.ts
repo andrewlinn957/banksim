@@ -37,7 +37,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     driverSummary: [
       'Standing policies stay in force until you change them.',
       'One-off transactions execute once and then clear from the queue.',
-      'The market moves after the bank completes the monthly close.',
+      'Scenario shocks can change conditions at the start of a close; competitors can react to your pricing during the month. The macro model also updates market conditions for the next month.',
       'The game checks capital, leverage, liquidity, cash, and concentration after each close.',
     ],
     relatedMetrics: [metric('Net income'), metric('CET1 ratio'), metric('LCR'), metric('NSFR')],
@@ -67,11 +67,56 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
       'A policy can look safe for one month and fail after several quarters. Use longer runs to test the full funding and credit cycle.',
     driverSummary: [
       'Safety pauses can stop a run when the bank needs attention.',
-      'Saved runs keep snapshots and the action timeline.',
-      'Replay uses the same timeline and random seed to check that the result is deterministic.',
+      'Settings → Save run adds a completed run to Past games for comparison and replay within the current browser session. Export run copies a JSON record for analysis outside the game.',
+      'Replay checks the recorded monthly actions and shocks against the original starting state. A saved comparison is not a resumable browser save.',
     ],
   },
 
+  {
+    id: 'rate-spread-pricing',
+    category: 'Start Here',
+    title: 'Absolute rates and market spreads',
+    plainDescription: 'Each of the three deposit and three lending cards has its own Rate / Spread toggle. Rate is the default: enter the annual offer as a percentage. Spread sets a signed gap to the displayed product market rate in basis points.',
+    whyItMatters: 'An absolute offer stays fixed when the market changes. A spread instruction keeps the intended price gap to the opening market quote as the game advances, including automatic runs.',
+    driverSummary: [
+      '100 basis points (bps) equals one percentage point. A market rate of 4% and a spread of −50 bps produce an offer of 3.5%. If the market rises to 4.5%, the next offer is 4%.',
+      'Switching modes converts the current effective rate. You can mix Rate and Spread across different products.',
+      'The spread uses the market quote shown before the monthly close. Scenario shocks and competitor reactions during the close can change the actual gap subsequently experienced.',
+      'Fixed-term savings use the one-year competitor benchmark, regardless of the chosen term. Business lending uses the long-term risk-free rate plus the corporate loan spread; other products use their competitor rates (business deposits fall back to the retail current account benchmark if needed).',
+      'Offers are limited to 0–100%. A spread that would exceed the range is capped without losing the underlying spread instruction. The card shows a warning.',
+      'New lending and fixed-term savings offers apply under the existing contractual pricing rules; changing the offer does not instantly reprice every existing fixed-rate contract.',
+    ],
+    formula: 'Effective annual rate = market annual rate + spread in bps / 10,000 (rates expressed as decimal ratios)',
+  },
+  {
+    id: 'transaction-queue',
+    category: 'Start Here',
+    title: 'Drafting and queuing transactions',
+    plainDescription: 'Standing policies remain in force. Capital or wholesale funding issuance, gilt trades, central-bank funding and swaps are individual transactions that must be queued explicitly.',
+    whyItMatters: 'Editing a ticket alone does not execute it. A queued order is an instruction for the next valid monthly close, subject to the available market and balance-sheet capacity.',
+    driverSummary: [
+      'Enter the instrument, amount and any terms, then choose Queue transaction. Discard draft removes an unqueued instruction.',
+      'Review queued orders on the bank overview or management screens. Remove cancels a queued order before the close.',
+      'At most one transaction of each type can be queued. Capital and wholesale funding issuance share a transaction type.',
+      'The order clears after the close, even if the execution is partial or unsuccessful. Inspect the execution receipt and event log before submitting another.',
+      'Board risk appetite is a separate standing policy applied at the next close.',
+    ],
+  },
+  {
+    id: 'three-year-plan',
+    category: 'Start Here',
+    title: 'Three-Year Plan and board confidence',
+    plainDescription: 'In a fresh sandbox bank, enable Three-year plan mode in Settings before closing the first month. The board sets a 36-month mandate with targets at months 12, 24 and 36.',
+    whyItMatters: 'The mandate tests whether management can deliver sustainable earnings, protect the franchise and maintain capital and liquidity, rather than simply survive.',
+    driverSummary: [
+      'The default mandate weights EPS (25%), RoTE (20%), customer lending (15%), customer deposits (10%), CET1 (15%), LCR (7.5%) and NSFR (7.5%).',
+      'The quarterly review compares actual results with the interpolated target path. Each metric receives a score up to 100; shortfalls reduce it according to the target tolerance.',
+      'Board confidence starts at 70 and is updated from the weighted plan score each quarter. It is separate from funding confidence.',
+      'The Boardroom Three-Year Plan report shows milestones, progress, scores and review history. The plan is complete after the month-36 review.',
+      'The optional plan does not replace the bank’s regulatory requirements or scenario objectives.',
+    ],
+    formula: 'Plan score = weighted mean of metric scores\nNew board confidence = 75% × previous confidence + 25% × plan score',
+  },
   {
     id: 'deposit-behaviour',
     category: 'Customers',
@@ -167,35 +212,35 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     category: 'Treasury',
     title: 'Reserves, gilts, and gilt duration',
     plainDescription:
-      'You set the share of liquid assets held as gilts. The rest stays as reserves. You also set the duration of the gilt portfolio.',
+      'In Treasury & Funding, queue a purchase of gilts at a chosen maturity or a sale of existing gilts. Reserves and gilt holdings also change through ordinary balance-sheet flows.',
     whyItMatters:
       'Reserves give immediate liquidity. Gilts can add yield but create fair-value and interest-rate risk. Long-duration gilts create more EVE risk.',
     driverSummary: [
-      'The game rebalances only when the actual gilt share moves outside a tolerance band.',
+      'Purchases use a 2-, 5- or 10-year maturity; sales are proportional across holdings and limited by unencumbered gilts. There is no automatic target-share rebalancing.',
       'Unencumbered reserves and eligible gilts can count as HQLA.',
       'Encumbered gilts do not count as available HQLA.',
       'Longer gilt duration increases the balance-sheet response to a rate shock.',
     ],
     formula: 'Gilt share = gilts / (reserves + gilts)',
     relatedMetrics: [metric('HQLA'), metric('LCR'), metric('EVE +100bp')],
-    relatedActions: [action('Gilt share of liquid assets'), action('Gilt portfolio duration')],
+    relatedActions: [action('Gilt transaction'), action('Gilt trade amount (£)'), action('Maturity')],
   },
   {
     id: 'funding-ladder-and-rollover',
     category: 'Treasury',
     title: 'Long-term debt and funding maturities',
     plainDescription:
-      'You can issue long-term debt as a one-off funding action. The debt enters a maturity ladder and remains until it matures or is refinanced.',
+      'Use Wholesale funding markets in Treasury & Funding to queue senior debt issuance. The ticket specifies the target amount, maximum acceptable spread and permitted tenor. Executed debt enters the funding maturity ladder.',
     whyItMatters:
       'Long-term debt can support stable funding. It also adds interest expense and a future refinancing need.',
     driverSummary: [
       'Fixed-term savings are the main contractual retail funding tool in this version of the game.',
       'Long-term debt gives another source of stable funding when retail funding is not enough.',
       'The game reports funding that matures within 3 months and 12 months.',
-      'Weak funding confidence can make market funding less effective or more expensive.',
+      'Weak funding confidence can reduce investor demand or raise the clearing spread. An issue can execute fully, partially or fail; see the capital market execution topic.',
     ],
     relatedMetrics: [metric('Funding <=3m'), metric('Funding <=12m'), metric('NSFR'), metric('Funding confidence')],
-    relatedActions: [action('Raise long-term debt once')],
+    relatedActions: [action('Wholesale funding markets'), action('Queue transaction')],
   },
   {
     id: 'boe-secured-funding',
@@ -209,11 +254,11 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
       'STR is short-term secured funding.',
       'ILTR stays outstanding for six months in the game.',
       'A haircut limits the amount that you can borrow against gilts.',
-      'The game releases the collateral when the borrowing matures.',
+      'Choose STR or ILTR, enter the amount within the displayed drawing limit and queue the transaction. The game releases collateral as the borrowing matures.',
     ],
     formula: 'Maximum secured drawing is limited by eligible collateral after the haircut',
     relatedMetrics: [metric('Cash and reserves'), metric('HQLA'), metric('Funding <=12m')],
-    relatedActions: [action('Bank of England facility'), action('BoE drawing once')],
+    relatedActions: [action('Bank of England facility'), action('Queue transaction')],
   },
   {
     id: 'liquidity-ratios',
@@ -249,7 +294,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
       'Pay fixed and receive floating when you want to reduce excess fixed-rate asset duration.',
       'Receive fixed and pay floating when you want the opposite effect.',
       'A swap changes interest-rate exposure. It does not remove credit risk or funding risk.',
-      'A longer swap has a larger duration effect in the model.',
+      'Choose direction, notional and a 1-, 2- or 5-year term, then queue the transaction. The fixed rate is determined by the market rather than entered by the player.',
     ],
     formula: 'EVE +100bp ≈ -1% × (asset duration value - liability duration value + hedge effect)',
     relatedMetrics: [metric('NII +100bp'), metric('EVE +100bp')],
@@ -276,20 +321,34 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
   {
     id: 'tier2-and-equity',
     category: 'Capital',
-    title: 'Equity and Tier 2 issuance',
+    title: 'CET1 equity, AT1 and Tier 2 issuance',
     plainDescription:
-      'You can raise CET1 equity or Tier 2 capital as a one-off action.',
+      'Use Raise capital in Finance & Capital to queue CET1 equity, AT1 or Tier 2 issuance. The instrument determines the capital treatment and pricing terms.',
     whyItMatters:
-      'Equity improves CET1, Tier 1, total capital, and leverage. Tier 2 improves total capital only. Equity can dilute existing shareholders.',
+      'Equity improves CET1, Tier 1, total capital and leverage. AT1 improves Tier 1, total capital and leverage but not CET1. Tier 2 improves total capital only. Equity issuance can dilute existing shareholders.',
     driverSummary: [
-      'CET1 equity is the strongest form of capital in the game.',
+      'CET1 equity increases common capital and shares outstanding. AT1 introduces discretionary coupon costs.',
       'Tier 2 does not increase CET1.',
       'Tier 2 does not increase the leverage ratio because leverage uses Tier 1 capital.',
       'Capital issuance can give the bank room to absorb losses or grow RWA.',
     ],
     formula: 'Tier 1 capital = CET1 + AT1\nTotal capital = CET1 + AT1 + Tier 2',
     relatedMetrics: [metric('CET1 ratio'), metric('Tier 1 ratio'), metric('Total capital ratio'), metric('Leverage ratio')],
-    relatedActions: [action('Raise CET1 equity once'), action('Raise Tier 2 once')],
+    relatedActions: [action('Raise capital'), action('Instrument'), action('Queue transaction')],
+  },
+  {
+    id: 'capital-market-execution',
+    category: 'Capital',
+    title: 'Capital market pricing and execution',
+    plainDescription: 'The issuance ticket shows indicative terms and investor demand for CET1 equity, AT1, Tier 2 or senior debt. Set a target amount and the maximum discount or spread you are prepared to accept.',
+    whyItMatters: 'Issuance is constrained by demand, pricing and the bank’s condition. Raising an ambitious amount can require a larger discount or spread; it can also result in partial or failed execution.',
+    driverSummary: [
+      'For CET1 equity, the price is the share price less the clearing discount; the issue increases the number of shares. Fees reduce net proceeds.',
+      'AT1 is priced against the long-term risk-free benchmark; Tier 2 and senior debt use the relevant gilt yield plus the clearing spread.',
+      'The market assesses capacity and the new issue concession. Weak credit conditions or funding confidence can reduce demand and raise funding costs.',
+      'If the clearing discount or spread exceeds your limit, the issue fails on price. Insufficient demand can cause a partial or failed issue; selected debt tenors must also be available.',
+      'The quote is indicative. Queue the ticket and inspect the latest execution receipt after the close for actual proceeds, terms, fees and status.',
+    ],
   },
   {
     id: 'risk-metrics-and-compliance',
@@ -342,14 +401,15 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     category: 'Risk Measures',
     title: 'Risk appetite',
     plainDescription:
-      'Risk appetite sets internal targets for CET1, leverage, LCR, and NSFR.',
+      'Board risk appetite sets internal targets for CET1, leverage, LCR and NSFR, plus a limit in pounds for the loss of economic value of equity (EVE) under a ±200bp rate shock.',
     whyItMatters:
       'An internal target is not the same as a regulatory minimum. A higher target gives more safety but can restrict payout or growth sooner.',
     driverSummary: [
       "Management chooses the bank's internal prudential targets.",
       'The game still enforces the regulatory floors underneath those targets.',
       'Internal CET1 headroom can restrict distributions before MDA is triggered.',
-      'Risk appetite changes the point at which the game treats a position as too close to the limit.',
+      'Capital and liquidity targets govern safety pauses. Apply at next close queues the policy; Restore automatic targets removes the custom targets.',
+      'The IRRBB EVE limit is an input to the next scheduled Pillar 2A assessment; it does not rewrite the current requirement immediately.',
     ],
     relatedMetrics: [metric('Internal CET1 headroom'), metric('Risk appetite')],
   },
@@ -361,7 +421,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     plainDescription:
       'The UK macro model changes growth, inflation, unemployment, Bank Rate, the gilt curve, credit spreads, and competitor rates.',
     whyItMatters:
-      'A standing policy can become uncompetitive even when you do not change it. Review price gaps after the market moves.',
+      'A fixed absolute offer can become uncompetitive as market rates change. Spread pricing adjusts the next offer to the opening market quote, but shocks and competitor reactions can change the gap during a close.',
     driverSummary: [
       'Competitor deposit and loan rates move with the market.',
       'Credit conditions change loan demand and default risk.',
@@ -390,11 +450,13 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     category: 'Market & Reports',
     title: 'Share price',
     plainDescription:
-      'The game estimates share price from earnings, capital headroom and the economy. It uses a bounded price-to-earnings framework.',
+      'The game estimates fair value using common book value, sustainable earnings, required returns, earnings reliability and excess capital. The market price moves towards fair value subject to model limits.',
     whyItMatters:
       'A safe bank can still destroy shareholder value. A high share price also does not prove that the bank is safe.',
     driverSummary: [
-      'Higher sustainable earnings can increase fair value.',
+      'Higher sustainable earnings and return on common equity can raise fair value; higher required returns or less reliable earnings can reduce it.',
+      'Smoothed annualised EPS is a model earnings signal. Actual trailing twelve-month (TTM) EPS is available only after twelve observed months and uses trailing common earnings and time-weighted shares.',
+      'The Share price report distinguishes model P/E, quoted P/E based on smoothed or TTM EPS, and price-to-book. Quoted P/E is unavailable when the relevant EPS is not positive.',
       'Weak capital headroom can reduce fair value.',
       'New equity can dilute existing shares because the issue price can include a discount.',
       'The market price moves toward model fair value over time.',
@@ -404,15 +466,15 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
   {
     id: 'preview-and-recommendations',
     category: 'Market & Reports',
-    title: 'Guardrails and forward checks',
+    title: 'Warnings, validation and safety pauses',
     plainDescription:
-      'The game can calculate short forward paths and guardrail warnings before you advance time. These checks use the full bank, not one department in isolation.',
+      'The management controls validate input before you can advance time. During automatic runs, the safety pause can stop the clock when capital or liquidity buffers need attention.',
     whyItMatters:
-      'Use a warning as a reason to inspect the bank. Do not treat a forward check as a guarantee of the next result.',
+      'Use warnings and the risk dashboard to inspect the bank before continuing. A valid input is not a guarantee of safe financial results.',
     driverSummary: [
-      'Forward checks include market and funding stress.',
-      'A warning can identify a likely capital, liquidity, or cash problem.',
-      'The department cards no longer show a separate next-close estimate.',
+      'Fix invalid controls and complete any intended transaction tickets before closing a month.',
+      'Review current capital and liquidity headroom against the regulatory floors and board targets.',
+      'Inspect the event log and risk measures after a safety pause. Disabling safety pauses does not waive regulatory or cash failure conditions.',
     ],
   },
   {
@@ -424,8 +486,9 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     whyItMatters:
       'A ratio can move because of profit, asset growth, funding changes, market values, or several effects at the same time.',
     driverSummary: [
-      'Attribution shows the main positive and negative drivers of a metric change.',
-      'Events show shocks and important state changes.',
+      'Attribution shows the main positive and negative drivers of a metric change. Risk & Regulatory provides capital, RWA, leverage, LCR and NSFR breakdowns.',
+      'Use Lending → Loan portfolio and Credit losses for new business, credit quality and provisions. Finance & Capital → Performance, Accounts, Share price and Costs explain earnings and valuation.',
+      'Settings → Event log shows shocks and important state changes; Settings → Reconciliations checks accounting and cash movements.',
       'Accounts show the balance-sheet and income-statement entries.',
       'Reconciliations check that accounting and cash movements tie out.',
     ],

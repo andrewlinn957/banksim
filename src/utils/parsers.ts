@@ -13,6 +13,8 @@ const clean = (raw: string): string =>
     .replace(/gbp/g, '');
 
 const parseNumericToken = (token: string): number | null => {
+  // A suffix without a number is an incomplete edit, not a zero rate or amount.
+  if (!token.trim()) return null;
   const n = Number(token);
   if (!Number.isFinite(n)) return null;
   return n;

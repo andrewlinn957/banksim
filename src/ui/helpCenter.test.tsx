@@ -14,7 +14,11 @@ describe('HelpCenterPanel', () => {
     expect(html).toContain('Fixed-term savings');
     expect(html).toContain('Mortgage LTV and fixed period');
     expect(html).toContain('Bank of England secured funding');
-    expect(html).toContain('Equity and Tier 2 issuance');
+    expect(html).toContain('CET1 equity, AT1 and Tier 2 issuance');
+    expect(html).toContain('Absolute rates and market spreads');
+    expect(html).toContain('Drafting and queuing transactions');
+    expect(html).toContain('Three-Year Plan and board confidence');
+    expect(html).toContain('Capital market pricing and execution');
     expect(html).toContain('Capital conservation, CCyB and O-SII buffers');
     expect(html).toContain('Pillar 2A and the SREP cycle');
     expect(html).toContain('once every 24 months');

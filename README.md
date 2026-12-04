@@ -61,9 +61,8 @@ Loan pricing affects demand and margin. Selectivity affects approvals and credit
 
 Manage the liquid-asset and funding position by setting:
 
-- the share of liquid assets held as gilts rather than reserves
-- gilt portfolio duration
-- long-term debt issuance
+- explicit gilt purchases by maturity and proportional sales
+- senior debt issuance through wholesale funding markets
 - Bank of England secured funding through STR or ILTR
 - interest-rate swaps
 
@@ -74,9 +73,10 @@ Treasury decisions affect liquidity, funding cost, collateral encumbrance, refin
 Set the share of profit paid to shareholders and, when needed, raise:
 
 - CET1 equity
+- AT1 capital
 - Tier 2 capital
 
-You can also set internal risk-appetite targets for CET1, leverage, LCR and NSFR.
+You can also set internal risk-appetite targets for CET1, leverage, LCR, NSFR and the IRRBB EVE loss limit.
 
 Retained profit builds CET1. Dividends reduce CET1 and cash. Tier 2 improves total capital but does not improve CET1 or the leverage ratio.
 
@@ -123,7 +123,7 @@ The model is deliberately inspectable. Important changes should be traceable thr
 
 ## Help
 
-The in-game **Help** tab is the player manual.
+The in-game **Help** tab is the player manual. Its shared topic registry also powers the evaluation API. Whenever a player control or mechanic changes, update the relevant Help topic in `src/content/mechanicsRegistry.ts` (or its specialist Help module) and maintain the control-to-topic mapping in `src/presentation/help.ts`. CI checks that every registered control points to an existing topic.
 
 It explains the current controls and their consequences in plain English. It uses short sections, bullets and equations where an equation helps explain the mechanic. It does not duplicate live regulatory dashboards.
 

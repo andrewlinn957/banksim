@@ -48,6 +48,35 @@ for (const profile of profiles) {
       await expectNoDocumentOverflow(page, 'Treasury workspace');
     });
 
+    test('retail deposit rate can be cleared and replaced in either pricing mode', async ({ page }) => {
+      await page.goto('/');
+      await page.getByRole('navigation', { name: 'Bank areas' }).getByRole('button', { name: 'Deposits', exact: true }).click();
+      const card = page.getByRole('region', { name: 'Retail current accounts' });
+      const rate = card.locator('input');
+      await expect(rate).toHaveValue('1.70');
+      await rate.fill('1');
+      await rate.press('End');
+      await rate.press('Backspace');
+      await expect(rate).toHaveValue('');
+      await expect(rate).toHaveAttribute('aria-invalid', 'true');
+      await rate.pressSequentially('0.75');
+      await expect(rate).toHaveValue('0.75');
+      await expect(rate).toHaveAttribute('aria-invalid', 'false');
+      await card.getByRole('button', { name: 'Spread', exact: true }).click();
+      await expect(rate).toHaveValue('-115');
+      await rate.fill('');
+      await expect(rate).toHaveValue('');
+      await expect(rate).toHaveAttribute('aria-invalid', 'true');
+      await rate.pressSequentially('-50');
+      await expect(rate).toHaveValue('-50');
+      await expect(rate).toHaveAttribute('aria-invalid', 'false');
+      await card.getByRole('button', { name: 'Rate', exact: true }).click();
+      await expect(rate).toHaveValue('1.4');
+      await rate.fill('0');
+      await expect(rate).toHaveAttribute('aria-invalid', 'false');
+      await expectNoDocumentOverflow(page, 'Deposit pricing');
+    });
+
     test('capital raising is queued explicitly and executes at the next close', async ({ page }) => {
       await page.goto('/');
       await page
