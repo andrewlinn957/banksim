@@ -9,6 +9,7 @@ import {
   type PlayerControlIssue,
 } from './playerControls';
 import { clearTransactionDraft } from './actionFormState';
+import { isRatePricingField, isSpreadRate, parseSpreadBps } from './ratePricing';
 import { buildActionsFromParsed } from './playerControls';
 import { getCapitalMarketsInstrument } from '../capitalMarkets/catalogue';
 import { baseConfig } from '../config/baseConfig';
@@ -229,6 +230,10 @@ export const updatePlayerSessionDecisions = (
       continue;
     }
     const field = control.formFields[0];
+    if (typeof value === 'string' && isSpreadRate(value) && (!isRatePricingField(field) || parseSpreadBps(value) === undefined)) {
+      issues.push({ field: id, message: 'Spread pricing requires a signed number between -10000 and 10000 bps on a deposit or lending rate' });
+      continue;
+    }
     if (typeof value !== 'number' && typeof value !== 'string') {
       issues.push({ field: id, message: 'Control value must be a number or permitted choice' });
       continue;
@@ -293,7 +298,7 @@ export const queuePlayerSessionTransaction = (
     return failure(current, 'kind', 'A transaction of this kind is already queued for the next close');
   }
 
-  const parsed = parseActionFormInputs(current.actionForm, { capitalMarketsArea: current.capitalMarketsDraftArea ?? undefined });
+  const parsed = parseActionFormInputs(current.actionForm, { capitalMarketsArea: current.capitalMarketsDraftArea ?? undefined, bankState: current.bankState });
   const relevantFields = DRAFT_FIELDS[kind === 'giltTrade' ? 'gilt' : kind];
   const issues = relevantFields.flatMap((field) => parsed.errors[field]
     ? [{ field, message: parsed.errors[field]! }]

@@ -75,7 +75,7 @@ const App = () => {
   const [nextTransactionId, setNextTransactionId] = useState(1);
   const [sessionRevision, setSessionRevision] = useState(0);
   const [capitalMarketsDraftArea, setCapitalMarketsDraftArea] = useState<'Capital' | 'Treasury' | null>(null);
-  const parsedActionForm = useMemo(() => parseActionFormInputs(actionForm), [actionForm]);
+  const parsedActionForm = useMemo(() => parseActionFormInputs(actionForm, { bankState }), [actionForm, bankState]);
   const clockTickRef = useRef<() => void>(() => {});
   const clock = useSimulationClock({
     canRun: !bankState.status.hasFailed && !parsedActionForm.hasErrors,

@@ -15,6 +15,7 @@ import { createDefaultThreeYearPlan } from '../src/config/threeYearPlan';
 import { cloneBankState } from '../src/engine/clone';
 import { canonicalBankStateJson, decodePlayerSessionState, encodePlayerSessionState } from '../src/application/sessionCodec';
 import { createActionFormState } from '../src/application/actionFormState';
+import { RATE_PRICING_FIELDS, marketRateFor, resolveRatePricing } from '../src/application/ratePricing';
 import { prepareScenarioSession } from '../src/application/scenarioSession';
 import {
   closePlayerSessionMonth,
@@ -142,7 +143,7 @@ const playerOverview = (session: PlayerSessionState, controller: SimulationContr
 };
 
 const controlValues = (session: PlayerSessionState) => {
-  const parsed = parseActionFormInputs(session.actionForm, { capitalMarketsArea: session.capitalMarketsDraftArea ?? undefined });
+  const parsed = parseActionFormInputs(session.actionForm, { capitalMarketsArea: session.capitalMarketsDraftArea ?? undefined, bankState: session.bankState });
   const fields = Object.keys(session.actionForm) as ActionFormField[];
   return Object.fromEntries(fields.map((field) => {
     if (field === 'capitalMarketsTargetAmount' || field === 'giltTradeAmount' || field === 'boeFundingAmount' || field === 'hedgeNotional') {
@@ -171,11 +172,12 @@ const controlDefinitions = (session: PlayerSessionState, maxAdvanceMonths: numbe
       available: session.status === 'active' && !session.bankState.status.hasFailed,
     })),
     currentValues: controlValues(session),
+    ratePricing: Object.fromEntries(RATE_PRICING_FIELDS.map(field => [field, resolveRatePricing(session.actionForm[field], marketRateFor(field, session.bankState))])),
     capitalMarketsDraftArea: session.capitalMarketsDraftArea ?? null,
     draftTransactions: buildDraftTransactionLabels(session.actionForm),
     queuedTransactions: summarizeQueuedPlayerTransactions(session.queuedTransactions),
     validation: (() => {
-      const parsed = parseActionFormInputs(session.actionForm, { capitalMarketsArea: session.capitalMarketsDraftArea ?? undefined });
+      const parsed = parseActionFormInputs(session.actionForm, { capitalMarketsArea: session.capitalMarketsDraftArea ?? undefined, bankState: session.bankState });
       return { valid: !parsed.hasErrors, errors: parsed.errors };
     })(),
     transactionOptions: {
@@ -819,7 +821,7 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
             const result = updatePlayerSessionDecisions(session, body.payload.controls ?? {}, body.payload.drafts ?? {});
             if (result.accepted === true) {
               next = result.session;
-              const parsed = parseActionFormInputs(next.actionForm, { capitalMarketsArea: next.capitalMarketsDraftArea ?? undefined });
+              const parsed = parseActionFormInputs(next.actionForm, { capitalMarketsArea: next.capitalMarketsDraftArea ?? undefined, bankState: next.bankState });
               details = { validation: { valid: !parsed.hasErrors, errors: parsed.errors }, draftTransactions: buildDraftTransactionLabels(next.actionForm) };
             } else issues = result.issues;
             break;

@@ -70,7 +70,9 @@ const policyControls: Record<string, JsonObject> = Object.fromEntries([
   'policy.loan.mortgage_ltv', 'policy.loan.mortgage_fixed_period', 'policy.loan.consumer_rate',
   'policy.loan.consumer_selectivity', 'policy.loan.corporate_rate', 'policy.loan.corporate_selectivity',
   'policy.capital.dividend_payout',
-].map((id) => [id, numberSchema(`Numeric value for ${id}; BankSim validates current GUI rules and limits.`)]));
+].map((id): [string, JsonObject] => [id, ['policy.deposit.retail_current', 'policy.deposit.term_rate', 'policy.deposit.corporate_rate', 'policy.loan.mortgage_rate', 'policy.loan.consumer_rate', 'policy.loan.corporate_rate'].includes(id)
+  ? { anyOf: [numberSchema('Absolute annual rate as a ratio, e.g. 0.035 = 3.5%.'), { type: 'string', pattern: '^spread:[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)$', description: 'Persistent signed basis-point spread, e.g. spread:-50 or spread:+125. Effective rate follows market each month, capped to 0–100%.' }] }
+  : numberSchema(`Numeric value for ${id}; BankSim validates current GUI rules and limits.`)]));
 
 const draftSchemas: Record<string, JsonObject> = {
   capitalMarkets: partialObjectSchema({

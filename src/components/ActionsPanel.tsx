@@ -6,6 +6,7 @@ import { buildLatestCapitalMarketsReceipt, type PlayerCapitalMarketsQuote } from
 import { getCapitalMarketsInstrument } from '../capitalMarkets/catalogue';
 import { formatCurrency, formatPct } from '../utils/formatters';
 import { parseMoneyInput } from '../utils/parsers';
+import { marketRateFor, resolveRatePricing, toggleRatePricing, SPREAD_PREFIX, spreadText, type RatePricingField } from '../application/ratePricing';
 import {
   capitalMarketsInstrumentsForArea,
   choicesForFormField,
@@ -91,11 +92,38 @@ const RatioField = ({label,field,state,update,disabled,error}:{label:string;hint
   </div>
 );
 
-const RateComparison = ({offer,market}:{offer:string;market?:number}) => {
-  if(market===undefined)return null;
-  const rate=Number(percentageDisplay(offer))/100;
-  const gap=Math.round((rate-market)*10000);
-  return <div className="rate-comparison"><span>Market <strong>{formatPct(market)}</strong></span><strong>{Number.isFinite(gap)?gap===0?'At market':`${Math.abs(gap)}bp ${gap>0?'above':'below'} market`:'Enter a rate'}</strong></div>;
+const PricingToggle = ({field, title, state, market, update, disabled}: {
+  field: RatePricingField; title: string; state: ActionFormState; market?: number;
+  update: FieldProps['update']; disabled?: boolean;
+}) => {
+  const pricing = resolveRatePricing(state[field], market);
+  return <div className="pricing-toggle" role="group" aria-label={`${title} pricing mode`}>
+    {(['absolute', 'spread'] as const).map(mode => <button type="button" key={mode}
+      aria-pressed={pricing.mode === mode} disabled={disabled || market === undefined || (pricing.effectiveRate === undefined && pricing.mode !== mode)}
+      onClick={() => { if (market !== undefined) update(field, toggleRatePricing(state[field], market, mode)); }}>
+      {mode === 'absolute' ? 'Rate' : 'Spread'}
+    </button>)}
+  </div>;
+};
+
+const PricingField = ({label, field, state, market, update, disabled, error}: FieldProps & {field: RatePricingField; market?: number}) => {
+  const pricing = resolveRatePricing(state[field], market);
+  const gap = pricing.spreadBps === undefined ? undefined : Math.round(pricing.spreadBps);
+  return <>
+    {pricing.mode === 'absolute'
+      ? <PercentageField field={field} label={label} hint="" state={state} update={update} disabled={disabled} error={error}/>
+      : <label className="field"><strong>{label} spread</strong>
+          <div className="input-with-suffix"><input type="text" inputMode="decimal" value={spreadText(state[field])} disabled={disabled}
+            aria-invalid={!!error} onChange={e => update(field, SPREAD_PREFIX + e.target.value)}/><span aria-hidden="true">bps</span></div>
+          <small>Signed basis points; follows the market each month.</small>
+          {error && <span role="alert">{error}</span>}
+        </label>}
+    {market !== undefined && <div className="rate-comparison"><span>Market <strong>{formatPct(market)}</strong></span>
+      <strong>{pricing.mode === 'spread'
+        ? pricing.effectiveRate === undefined ? 'Enter a spread' : `Effective ${formatPct(pricing.effectiveRate)}`
+        : gap === undefined ? 'Enter a rate' : gap === 0 ? 'At market' : `${Math.abs(gap)}bp ${gap > 0 ? 'above' : 'below'} market`}</strong></div>}
+    {pricing.capped && <small role="status" className="pricing-cap-warning">Effective rate capped at {formatPct(pricing.effectiveRate!)}; your spread instruction is preserved.</small>}
+  </>;
 };
 const moneyMillions=(value:number)=>`£${(value/1e6).toFixed(2)}m`;
 
@@ -201,26 +229,24 @@ export default function ActionsPanel({department,bankState,state,onChange,disabl
 
     {department==='Customers'&&<div className="decision-product-grid" aria-label="Deposit product policies">
       {([
-        ['retailCurrentAccountRate','Retail current accounts','Retail current account rate',bankState?.market.competitorRetailCurrentAccountRate,'Everyday, accessible balances'],
-        ['termDepositRate','Fixed-term savings','Fixed-term savings offer',bankState?.market.competitorTermDepositRate,'Lock in funding and its cost'],
-        ['corporateDepositRate','Business deposits','SME/business deposit offer',bankState?.market.competitorCorporateDepositRate??bankState?.market.competitorRetailCurrentAccountRate,'More sensitive to competing offers'],
+        ['retailCurrentAccountRate','Retail current accounts','Retail current account rate',bankState?marketRateFor('retailCurrentAccountRate',bankState):undefined,'Everyday, accessible balances'],
+        ['termDepositRate','Fixed-term savings','Fixed-term savings offer',bankState?marketRateFor('termDepositRate',bankState):undefined,'Lock in funding and its cost'],
+        ['corporateDepositRate','Business deposits','SME/business deposit offer',bankState?marketRateFor('corporateDepositRate',bankState):undefined,'More sensitive to competing offers'],
       ] as const).map(([field,title,label,market])=><section className="decision-product-card" key={field} aria-label={title}>
-        <header><h4>{title}</h4></header>
-        <PercentageField field={field} label={label} hint="" state={state} update={update} disabled={disabled} error={errors?.[field]}/>
-        <RateComparison offer={state[field]} market={market}/>
+        <header className="pricing-card-header"><h4>{title}</h4><PricingToggle field={field} title={title} state={state} market={market} update={update} disabled={disabled}/></header>
+        <PricingField field={field} label={label} hint="" state={state} market={market} update={update} disabled={disabled} error={errors?.[field]}/>
         {field==='termDepositRate'&&<label className="field"><strong>Term</strong><select value={state.termDepositTenorMonths} disabled={disabled} onChange={e=>update('termDepositTenorMonths',e.target.value)}>{choicesForFormField('termDepositTenorMonths').map(value=><option value={String(value)} key={value}>{choiceLabel('termDepositTenorMonths',value)}</option>)}</select><small>Market comparison uses the 1-year benchmark.</small></label>}
       </section>)}
     </div>}
 
     {department==='Lending'&&<div className="decision-product-grid" aria-label="Lending product policies">
       {([
-        ['mortgageRate','mortgageUnderwritingTightness','Mortgages',bankState?.market.competitorMortgageRate,'Low loss · long duration'],
-        ['consumerLoanRate','consumerUnderwritingTightness','Personal credit',bankState?.market.competitorConsumerLoanRate,'Higher yield · higher loss'],
-        ['corporateLoanRate','corporateUnderwritingTightness','SME & business',bankState?bankState.market.riskFreeLong+bankState.market.corporateLoanSpread:undefined,'Cyclical · capital intensive'],
+        ['mortgageRate','mortgageUnderwritingTightness','Mortgages',bankState?marketRateFor('mortgageRate',bankState):undefined,'Low loss · long duration'],
+        ['consumerLoanRate','consumerUnderwritingTightness','Personal credit',bankState?marketRateFor('consumerLoanRate',bankState):undefined,'Higher yield · higher loss'],
+        ['corporateLoanRate','corporateUnderwritingTightness','SME & business',bankState?marketRateFor('corporateLoanRate',bankState):undefined,'Cyclical · capital intensive'],
       ] as const).map(([field,selectivity,title,market])=><section className="decision-product-card" key={field} aria-label={title}>
-        <header><h4>{title}</h4></header>
-        <PercentageField field={field} label="New rate" hint="" state={state} update={update} disabled={disabled} error={errors?.[field]}/>
-        <RateComparison offer={state[field]} market={market}/>
+        <header className="pricing-card-header"><h4>{title}</h4><PricingToggle field={field} title={title} state={state} market={market} update={update} disabled={disabled}/></header>
+        <PricingField field={field} label="New rate" hint="" state={state} market={market} update={update} disabled={disabled} error={errors?.[field]}/>
         <RatioField field={selectivity} label="New lending selectivity" state={state} update={update} disabled={disabled} error={errors?.[selectivity]}/>
         {field==='mortgageRate'&&<div className="mortgage-structure-controls">
           <label className="field"><strong>Maximum LTV</strong><select value={state.mortgageMaxLtv} disabled={disabled} onChange={e=>update('mortgageMaxLtv',e.target.value)}>{choicesForFormField('mortgageMaxLtv').map(value=><option value={Number(value).toFixed(2)} key={value}>{choiceLabel('mortgageMaxLtv',value)}</option>)}</select></label>
