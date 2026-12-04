@@ -1292,6 +1292,15 @@ summary { cursor:pointer; }
 .settings-menu>div { gap:12px; }
 .settings-menu label { display:grid; gap:5px; font-size:13px; }
 .settings-menu .clock-safety { display:flex; }
+.save-code-dialog { width:min(450px,calc(100% - 32px)); max-height:calc(100% - 32px); overflow:auto; box-sizing:border-box; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:12px; padding:20px; }
+.save-code-dialog::backdrop { background:rgba(0,0,0,.48); }
+.save-code-dialog h2 { margin:0 0 12px; font-size:20px; }
+.save-code-dialog label { display:grid; gap:6px; margin:12px 0; }
+.save-code-dialog input { width:100%; min-width:0; box-sizing:border-box; font-family:monospace; }
+.save-code-dialog .save-code-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.save-code-dialog p { overflow-wrap:anywhere; }
+.browser-save-recovery { max-width:500px; margin:32px auto; padding:16px; }
+
 .report-navigation { margin:0 0 14px; flex-wrap:wrap; overflow:visible; }
 .report-navigation .tab-button { min-height:38px; padding:8px 12px; font-size:13px; }
 .report-breadcrumb { display:flex; align-items:center; flex-wrap:wrap; gap:14px; margin:18px 0; font-size:14px; }

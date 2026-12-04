@@ -12,12 +12,10 @@ interface SaveRunArgs {
   finalState: BankState;
 }
 
-export const useRunSession = (controller: SimulationController, initialState: BankState) => {
+export const useRunSession = (controller: SimulationController, initialState: BankState, restored?: { timeline: ActionTimelineEntry[]; snapshots: RunSnapshot[] }) => {
   const [savedRuns, setSavedRuns] = useState<RunRecord[]>([]);
-  const [currentTimeline, setCurrentTimeline] = useState<ActionTimelineEntry[]>([]);
-  const [currentSnapshots, setCurrentSnapshots] = useState<RunSnapshot[]>([
-    controller.createSnapshot(initialState),
-  ]);
+  const [currentTimeline, setCurrentTimeline] = useState<ActionTimelineEntry[]>(() => restored?.timeline ?? []);
+  const [currentSnapshots, setCurrentSnapshots] = useState<RunSnapshot[]>(() => restored?.snapshots ?? [controller.createSnapshot(initialState)]);
   const [runCounter, setRunCounter] = useState(1);
 
   const appendStep = useCallback((nextState: BankState, actions: PlayerAction[], shocks: Shock[]) => {

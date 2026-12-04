@@ -25,7 +25,7 @@ import EventLog from './components/EventLog';
 import ScenarioSelector from './components/ScenarioSelector';
 import ScenarioBriefingPanel from './components/ScenarioBriefingPanel';
 import { buildScenarioBriefing } from './game/scenarioBriefing';
-import { scenarios } from './config/scenarios';
+import { scenarios, type Scenario } from './config/scenarios';
 import { SimulationEvent } from './engine/simulation';
 import { ComplianceStatus, RiskMetrics } from './domain/risks';
 import RegMetricsPanel, { type RegulatoryMetric } from './components/RegMetricsPanel';
@@ -56,35 +56,41 @@ import { cancelPlayerSessionTransaction, queuePlayerSessionTransaction } from '.
 import { summarizeQueuedPlayerTransactions, type QueuedPlayerTransaction, type PlayerTransactionKind } from './application/playerTransactions';
 import { monthsForPlayerAdvance } from './application/playerTime';
 import { SEED_SCHEME_VERSION } from './engine/seedScheme';
+import { useBrowserAutosave } from './ui/browserAutosave';
+import SaveCodeDialog from './components/SaveCodeDialog';
 
 let fallbackRunIdSequence = 0;
 const createBrowserRunId = (): string => `browser-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${++fallbackRunIdSequence}`}`;
 
 
-const App = () => {
+const App = ({ initialSession, onRestore }: { initialSession?: PlayerSessionState; onRestore?: (session: PlayerSessionState) => void } = {}) => {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
-  const [simConfig, setSimConfig] = useState<SimulationConfig>(baseConfig);
+  const [simConfig, setSimConfig] = useState<SimulationConfig>(initialSession?.config ?? baseConfig);
   const controller = useMemo(() => new SimulationController(simConfig), [simConfig]);
-  const [pendingRiskAppetite, setPendingRiskAppetite] = useState<RiskAppetite|null|undefined>();
-  const [bankState, setBankState] = useState<BankState>(initialState);
-  const [browserRunId, setBrowserRunId] = useState(createBrowserRunId);
-  const [stateHistory, setStateHistory] = useState<BankState[]>([initialState]);
-  const [eventLog, setEventLog] = useState<SimulationEvent[]>([]);
-  const [actionForm, setActionForm] = useState<ActionFormState>(() => createActionFormState(initialState, baseConfig));
-  const [queuedTransactions, setQueuedTransactions] = useState<QueuedPlayerTransaction[]>([]);
-  const [nextTransactionId, setNextTransactionId] = useState(1);
-  const [sessionRevision, setSessionRevision] = useState(0);
-  const [capitalMarketsDraftArea, setCapitalMarketsDraftArea] = useState<'Capital' | 'Treasury' | null>(null);
+  const [pendingRiskAppetite, setPendingRiskAppetite] = useState<RiskAppetite|null|undefined>(initialSession?.pendingRiskAppetite);
+  const [bankState, setBankState] = useState<BankState>(initialSession?.bankState ?? initialState);
+  const [browserRunId, setBrowserRunId] = useState(() => initialSession?.runId ?? createBrowserRunId());
+  const [stateHistory, setStateHistory] = useState<BankState[]>(initialSession?.stateHistory ?? [initialState]);
+  const [eventLog, setEventLog] = useState<SimulationEvent[]>(initialSession?.eventLog ?? []);
+  const [actionForm, setActionForm] = useState<ActionFormState>(() => initialSession?.actionForm ?? createActionFormState(initialState, baseConfig));
+  const [queuedTransactions, setQueuedTransactions] = useState<QueuedPlayerTransaction[]>(initialSession?.queuedTransactions ?? []);
+  const [nextTransactionId, setNextTransactionId] = useState(initialSession?.nextTransactionId ?? 1);
+  const [sessionRevision, setSessionRevision] = useState(initialSession?.revision ?? 0);
+  const [capitalMarketsDraftArea, setCapitalMarketsDraftArea] = useState<'Capital' | 'Treasury' | null>(initialSession?.capitalMarketsDraftArea ?? null);
   const parsedActionForm = useMemo(() => parseActionFormInputs(actionForm, { bankState }), [actionForm, bankState]);
   const clockTickRef = useRef<() => void>(() => {});
   const clock = useSimulationClock({
     canRun: !bankState.status.hasFailed && !parsedActionForm.hasErrors,
     onTick: () => clockTickRef.current(),
+    restoredSafetyPause: initialSession?.safetyPause,
   });
   const { autoRemaining, clockRunning, clockSpeed, setClockSpeed, pauseReason, safetyPause, setSafetyPause } = clock;
-  const [lastAttribution, setLastAttribution] = useState<StepAttribution | null>(null);
-  const [selectedScenarioId, setSelectedScenarioId] = useState<string | null>(null);
-  const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
+  const [lastAttribution, setLastAttribution] = useState<StepAttribution | null>(initialSession?.lastAttribution ?? null);
+  const [selectedScenarioId, setSelectedScenarioId] = useState<string | null>(initialSession?.scenarioId ?? null);
+  const [activeScenarioId, setActiveScenarioId] = useState<string | null>(initialSession?.scenarioId ?? null);
+  const [scenarioDefinition, setScenarioDefinition] = useState<Scenario | null>(() => initialSession?.scenarioDefinition ?? scenarios.find(s => s.id === initialSession?.scenarioId) ?? null);
+  const [sessionSeed, setSessionSeed] = useState(initialSession?.seed ?? baseConfig.global.initialPortfolioSeed ?? 123456789);
+  const [saveDialog, setSaveDialog] = useState<'save' | 'load' | null>(null);
   const [activeTab, setActiveTab] = useState<string>('Boardroom');
   const [regulatoryMetric, setRegulatoryMetric] = useState<RegulatoryMetric>('capital');
   const [reportOriginDepartment, setReportOriginDepartment] = useState<Department|null>(null);
@@ -110,14 +116,15 @@ const App = () => {
     pendingRiskAppetite !== undefined ? 'Update internal risk appetite' : null,
   ].filter((item): item is string => item !== null);
   const draftTransactions = buildDraftTransactionLabels(actionForm);
-  const runSession = useRunSession(controller, initialState);
+  const runSession = useRunSession(controller, initialSession?.openingState ?? initialState, initialSession);
   const { savedRuns, currentTimeline, currentSnapshots } = runSession;
-  const currentPlayerSession = (): PlayerSessionState => ({
+  const currentPlayerSession = useMemo<PlayerSessionState>(() => ({
     runId: browserRunId,
     revision: sessionRevision,
-    seed: baseConfig.global.initialPortfolioSeed ?? 123456789,
+    seed: sessionSeed,
     seedSchemeVersion: SEED_SCHEME_VERSION,
     scenarioId: activeScenarioId,
+    scenarioDefinition,
     config: simConfig,
     openingState: stateHistory[0],
     bankState,
@@ -134,7 +141,9 @@ const App = () => {
     safetyPause,
     safetyPauseDisableArmed: false,
     status: bankState.status.hasFailed ? 'bank_failure' : 'active',
-  });
+  }), [browserRunId, sessionRevision, sessionSeed, activeScenarioId, scenarioDefinition, simConfig, stateHistory, bankState, eventLog, lastAttribution, actionForm, capitalMarketsDraftArea, queuedTransactions, nextTransactionId, pendingRiskAppetite, currentTimeline, currentSnapshots, safetyPause]);
+  const autosave = useBrowserAutosave(currentPlayerSession);
+  const openSaveDialog = (mode: 'save' | 'load') => { pauseClock(); setSaveDialog(mode); };
   const threeYearPlanEnabled = Boolean(bankState.threeYearPlan?.enabled);
   const canToggleThreeYearPlan = activeScenarioId === null && bankState.time.step === stateHistory[0].time.step;
   const setThreeYearPlanMode = (enabled: boolean) => {
@@ -164,8 +173,8 @@ const App = () => {
   const nim = totalAssets > 0 ? bankState.financial.incomeStatement.netInterestIncome * 12 / totalAssets : 0;
 
   const activeScenario = useMemo(
-    () => scenarios.find((s) => s.id === activeScenarioId) ?? null,
-    [activeScenarioId]
+    () => scenarioDefinition ?? scenarios.find((s) => s.id === activeScenarioId) ?? null,
+    [activeScenarioId, scenarioDefinition]
   );
   const selectedScenario = useMemo(
     () => scenarios.find((s) => s.id === selectedScenarioId) ?? null,
@@ -214,7 +223,7 @@ const App = () => {
   const handleRunNextMonth = (automatic = false) => {
     if (!automatic) clock.stop();
     if (bankState.status.hasFailed) return;
-    const currentSession = currentPlayerSession();
+    const currentSession = currentPlayerSession;
     const close = closePlayerSessionMonth(currentSession, controller);
     if (close.accepted === false) {
       if (close.reason === 'terminal') return;
@@ -251,7 +260,7 @@ const App = () => {
 
   const queueTransaction = (kind: PlayerTransactionKind) => {
     pauseClock();
-    const result = queuePlayerSessionTransaction(currentPlayerSession(), kind);
+    const result = queuePlayerSessionTransaction(currentPlayerSession, kind);
     if (result.accepted === false) {
       setEventLog((previous) => [...previous, {
         id: `ui-queue-${Date.now()}`,
@@ -270,7 +279,7 @@ const App = () => {
 
   const cancelQueuedTransaction = (id: number) => {
     pauseClock();
-    const result = cancelPlayerSessionTransaction(currentPlayerSession(), id);
+    const result = cancelPlayerSessionTransaction(currentPlayerSession, id);
     if (!result.accepted) return;
     setQueuedTransactions(result.session.queuedTransactions);
     setSessionRevision(result.session.revision);
@@ -319,7 +328,9 @@ const App = () => {
     window.setTimeout(() => setExtractStatus('idle'), 2500);
   };
 
-  const handleStartScenario = (scenarioId: string | null = selectedScenarioId) => {
+  const handleStartScenario = (scenarioId: string | null = selectedScenarioId, confirmNewGame = false) => {
+    pauseClock();
+    if ((confirmNewGame || sessionRevision > 0 || bankState.time.step > stateHistory[0].time.step) && !window.confirm('Start a new game? This replaces your browser autosave. Any existing save codes remain usable.')) return;
     if (bankState.time.step > stateHistory[0].time.step) handleSaveCurrentRun();
     clock.reset();
     setActiveTab('Boardroom');
@@ -340,6 +351,8 @@ const App = () => {
     setHighlightedEventIds([]);
     setSelectedAttributionLine(null);
     setActiveScenarioId(scenarioId);
+    setScenarioDefinition(prepared.scenarioDefinition);
+    setSessionSeed(prepared.seed);
     setSelectedScenarioId(scenarioId);
     setBrowserRunId(createBrowserRunId());
     runSession.reset(scenarioState);
@@ -356,8 +369,9 @@ const App = () => {
     <div className="app-shell">
       <header className="masthead">
         <button className="brand" onClick={goToBoardroom} aria-label="BankSim bank overview"><span className="brand-symbol">B</span><span>BANKSIM<small>BANK MANAGEMENT SIMULATOR</small></span></button>
-        <div className="masthead-actions"><button className="button ghost" onClick={() => void handleExtractRun()}>{extractStatus==='copied'?'Copied JSON':extractStatus==='failed'?'Copy failed':'Export run'}</button><details className="settings-menu"><summary>Settings</summary><div><button className="button" onClick={handleSaveCurrentRun}>Save run</button><button className="button" onClick={() => handleStartScenario(null)}>Start a fresh bank</button><button className="button ghost" onClick={()=>openReport('Events')}>Event log</button><button className="button ghost" onClick={()=>openReport('Reconciliations')}>Reconciliations</button><button className="button ghost" onClick={()=>setTheme(t=>t==='light'?'dark':'light')}>Use {theme==='light'?'dark':'light'} theme</button><label className="clock-safety"><input type="checkbox" checked={threeYearPlanEnabled} disabled={!canToggleThreeYearPlan} onChange={e=>setThreeYearPlanMode(e.target.checked)}/>Three-year plan mode</label><label>Speed<select value={clockSpeed} onChange={e=>setClockSpeed(Number(e.target.value))}><option value={1500}>1×</option><option value={450}>3×</option></select></label><label className="clock-safety"><input type="checkbox" checked={safetyPause} onChange={e=>setSafetyPause(e.target.checked)}/>Pause when buffers need attention</label></div></details></div>
+        <div className="masthead-actions"><button className="button ghost" onClick={() => void handleExtractRun()}>{extractStatus==='copied'?'Copied JSON':extractStatus==='failed'?'Copy failed':'Export run'}</button><details className="settings-menu"><summary>Settings</summary><div><small role="status" aria-label="Browser autosave">{autosave}</small><button className="button" onClick={() => handleStartScenario(null, true)}>New game</button><button className="button" onClick={() => openSaveDialog('save')}>Generate save code</button><button className="button" onClick={() => openSaveDialog('load')}>Load save code</button><button className="button ghost" onClick={handleSaveCurrentRun}>Save run for comparison</button><button className="button ghost" onClick={()=>openReport('Events')}>Event log</button><button className="button ghost" onClick={()=>openReport('Reconciliations')}>Reconciliations</button><button className="button ghost" onClick={()=>setTheme(t=>t==='light'?'dark':'light')}>Use {theme==='light'?'dark':'light'} theme</button><label className="clock-safety"><input type="checkbox" checked={threeYearPlanEnabled} disabled={!canToggleThreeYearPlan} onChange={e=>setThreeYearPlanMode(e.target.checked)}/>Three-year plan mode</label><label>Speed<select value={clockSpeed} onChange={e=>setClockSpeed(Number(e.target.value))}><option value={1500}>1×</option><option value={450}>3×</option></select></label><label className="clock-safety"><input type="checkbox" checked={safetyPause} onChange={e=>setSafetyPause(e.target.checked)}/>Pause when buffers need attention</label></div></details></div>
       </header>
+      {saveDialog && <SaveCodeDialog mode={saveDialog} session={currentPlayerSession} onClose={() => setSaveDialog(null)} onRestore={restored => { if (window.confirm('Load this game? It replaces your browser autosave.')) onRestore?.(restored); }}/>}
       <FunctionalNavigation
         activeTab={activeTab}
         activeDepartment={navigationDepartment}
