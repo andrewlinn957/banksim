@@ -27,13 +27,15 @@ test('browser autosave preserves history, spread, and pending transactions; new 
   await nav.getByRole('button', { name: 'Deposits', exact: true }).click();
   await expect(card.getByRole('button', { name: 'Spread' })).toHaveAttribute('aria-pressed', 'true');
   await expect(card.locator('input')).toHaveValue('-30');
-  await settings();
+  await expect(page.locator('.settings-menu')).not.toHaveAttribute('open', '');
+  await expect(page.getByRole('button', { name: 'New game', exact: true })).toBeVisible();
   page.once('dialog', dialog => dialog.dismiss());
   await page.getByRole('button', { name: 'New game', exact: true }).click();
   await expect(card.locator('input')).toHaveValue('-30');
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'New game', exact: true }).click();
   await expect(page.locator('.post-close-links')).toHaveCount(0);
+  await settings();
   await expect(autosave).toHaveText('Game autosaved in this browser.');
   await page.reload();
   await nav.getByRole('button', { name: 'Deposits', exact: true }).click();

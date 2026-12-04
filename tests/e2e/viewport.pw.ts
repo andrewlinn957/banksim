@@ -104,6 +104,8 @@ for (const profile of profiles) {
     test('bank overview shows all operating areas without clipping', async ({ page }) => {
       await page.goto('/');
       await expect(page.getByRole('heading', { name: 'Bank overview' })).toBeVisible();
+      await expect(page.locator('.masthead-actions > button').filter({ hasText: /^New game$/ })).toBeVisible();
+      await expect(page.locator('.settings-menu')).not.toHaveAttribute('open', '');
       await expect(page.getByRole('navigation', { name: 'Bank functional areas' }).locator('.home-department')).toHaveCount(4);
       await expect.poll(() => page.locator('.home-department img').evaluateAll(
         (images) => images.filter((image) => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0).length
