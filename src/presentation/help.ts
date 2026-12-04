@@ -6,6 +6,28 @@ import { pillar2AHelpEntry } from '../content/pillar2AHelp';
 import { capitalBuffersHelpEntry } from '../content/capitalBuffersHelp';
 import { leverageHelpEntry } from '../content/leverageHelp';
 
+/** Every registered player control must point to a maintained Help topic. */
+export const PLAYER_CONTROL_HELP_TOPICS = {
+  'policy.deposit.retail_current': ['deposit-behaviour', 'rate-spread-pricing'],
+  'policy.deposit.term_rate': ['term-savings', 'rate-spread-pricing'],
+  'policy.deposit.term_tenor': ['term-savings'],
+  'policy.deposit.corporate_rate': ['deposit-behaviour', 'rate-spread-pricing'],
+  'policy.loan.mortgage_rate': ['loan-pipeline', 'rate-spread-pricing'],
+  'policy.loan.mortgage_selectivity': ['loan-pipeline'],
+  'policy.loan.mortgage_ltv': ['mortgage-structure'],
+  'policy.loan.mortgage_fixed_period': ['mortgage-structure'],
+  'policy.loan.consumer_rate': ['loan-pipeline', 'rate-spread-pricing'],
+  'policy.loan.consumer_selectivity': ['loan-pipeline'],
+  'policy.loan.corporate_rate': ['loan-pipeline', 'rate-spread-pricing'],
+  'policy.loan.corporate_selectivity': ['loan-pipeline'],
+  'policy.capital.dividend_payout': ['capital-policy-and-distributions'],
+  'policy.capital.risk_appetite': ['risk-appetite', 'pillar-2a-srep'],
+  'transaction.capital_markets': ['transaction-queue', 'capital-market-execution', 'tier2-and-equity', 'funding-ladder-and-rollover'],
+  'transaction.gilt': ['transaction-queue', 'treasury-liquidity-portfolio'],
+  'transaction.boe_funding': ['transaction-queue', 'boe-secured-funding'],
+  'transaction.hedge': ['transaction-queue', 'irrbb-and-swaps'],
+} as const satisfies Record<string, readonly string[]>;
+
 export const HELP_CATEGORY_ORDER: readonly MechanicCategory[] = [
   'Start Here', 'Customers', 'Lending', 'Treasury', 'Capital', 'Risk Measures', 'Market & Reports',
 ];

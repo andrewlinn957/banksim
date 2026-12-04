@@ -28,6 +28,11 @@ describe('Input parsers', () => {
   it('returns errors for invalid or disallowed inputs', () => {
     expect(parseRateInput('-1%').error).toBeTruthy();
     expect(parseRateInput('abc').error).toBeTruthy();
+    expect(parseRateInput('%').error).toBeTruthy();
+    expect(parseRateInput('bps').error).toBeTruthy();
+    expect(parsePercentageInput('%').error).toBeTruthy();
+    expect(parseRateInput('0%').value).toBe(0);
+    expect(parseRateInput('0.75%').value).toBeCloseTo(0.0075, 12);
     expect(parsePercentageInput('-1').error).toBeTruthy();
     expect(parsePercentageInput('abc').error).toBeTruthy();
     expect(parseMoneyInput('-5m').error).toBeTruthy();

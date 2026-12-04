@@ -18,5 +18,5 @@ export const pillar2AHelpEntry: MechanicEntry = {
   formula:
     'Gross P2A = credit-risk add-on + single-name + sector + geography + IRRBB\nAssessed P2A rate = gross P2A / assessment RWA - PS15/20 offsets\nCurrent P2A amount = assessed P2A rate × current RWA',
   relatedMetrics: ['Pillar 2A rate', 'RWA', 'Sector concentration', 'EVE +100bp'],
-  relatedActions: ['Maximum LTV', 'Initial fixed period', 'Gilt portfolio duration', 'Swap notional', 'IRRBB EVE limit'],
+  relatedActions: ['Maximum LTV', 'Initial fixed period', 'Gilt transaction maturity', 'Swap notional', 'IRRBB EVE limit'],
 };
