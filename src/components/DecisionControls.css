@@ -23,3 +23,10 @@
 .transaction-receipt summary{cursor:pointer;font-weight:650}
 .policy-save-note{display:block;color:var(--muted,#6e6a63);padding:.5rem 0}
 @media(max-width:850px){.decision-product-grid{grid-template-columns:1fr}.mortgage-structure-controls{grid-template-columns:1fr 1fr}}
+
+.pricing-card-header{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+.pricing-toggle{display:inline-flex;border:1px solid var(--line,#d8d1c6);border-radius:6px;overflow:hidden;flex-shrink:0}
+.pricing-toggle button{font:inherit;font-size:.75rem;padding:.25rem .45rem;border:0;background:transparent;color:inherit;cursor:pointer}
+.pricing-toggle button[aria-pressed=true]{background:var(--line,#d8d1c6);font-weight:700}
+.pricing-toggle button:disabled{cursor:default;opacity:.55}
+.pricing-cap-warning{color:var(--muted,#6e6a63)}

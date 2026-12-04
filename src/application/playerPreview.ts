@@ -20,6 +20,7 @@ export const calculatePlayerNextCloseForecast = (
 ): PlayerForecastResult => {
   const parsed = parseActionFormInputs(session.actionForm, {
     capitalMarketsArea: session.capitalMarketsDraftArea ?? undefined,
+    bankState: session.bankState,
   });
   if (parsed.hasErrors) {
     return {

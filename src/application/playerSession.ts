@@ -172,6 +172,7 @@ export const closePlayerSessionMonth = (
 
   const parsed = parseActionFormInputs(current.actionForm, {
     capitalMarketsArea: current.capitalMarketsDraftArea ?? undefined,
+    bankState: current.bankState,
   });
   const riskAppetiteIssues = current.pendingRiskAppetite && current.pendingRiskAppetite !== null
     ? validateRiskAppetiteTargets(current.pendingRiskAppetite, riskAppetiteFloorsFor(current.bankState, current.config))

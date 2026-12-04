@@ -7,6 +7,7 @@ import { getCapitalMarketsInstrument } from '../capitalMarkets/catalogue';
 import { parseMoneyInput, parseRateInput } from '../utils/parsers';
 import type { CapitalMarketsInstrument } from '../domain/capitalMarkets';
 import type { PlayerOneOffTransactionAction } from './playerTransactions';
+import { isRatePricingField, marketRateFor, resolveRatePricing } from './ratePricing';
 
 /**
  * Values represented by the existing player form. This type lives in the application layer so
@@ -66,17 +67,17 @@ export interface PlayerControlDefinition {
 
 /** Stable player IDs and GUI grouping. Raw engine action variants are intentionally not an API. */
 export const PLAYER_CONTROL_REGISTRY: readonly PlayerControlDefinition[] = [
-  { id: 'policy.deposit.retail_current', area: 'Customers', label: 'Retail current account rate', description: 'Offer for retail current account deposits.', formFields: ['retailCurrentAccountRate'], category: 'standing-policy', guiLocation: 'Deposits / Retail current accounts', units: 'annual rate, ratio from 0 to 1', minimum: 0, maximum: 1, persistent: true, engineActions: ['adjustRate'] },
-  { id: 'policy.deposit.term_rate', area: 'Customers', label: 'Fixed-term savings rate', description: 'Offer for retail fixed-term savings.', formFields: ['termDepositRate'], category: 'standing-policy', guiLocation: 'Deposits / Fixed-term savings', units: 'annual rate, ratio from 0 to 1', minimum: 0, maximum: 1, persistent: true, engineActions: ['adjustRate'] },
+  { id: 'policy.deposit.retail_current', area: 'Customers', label: 'Retail current account rate', description: 'Offer for retail current account deposits.', formFields: ['retailCurrentAccountRate'], category: 'standing-policy', guiLocation: 'Deposits / Retail current accounts', units: 'annual rate, ratio from 0 to 1; or spread:<signed bps> relative to market', minimum: 0, maximum: 1, persistent: true, engineActions: ['adjustRate'] },
+  { id: 'policy.deposit.term_rate', area: 'Customers', label: 'Fixed-term savings rate', description: 'Offer for retail fixed-term savings.', formFields: ['termDepositRate'], category: 'standing-policy', guiLocation: 'Deposits / Fixed-term savings', units: 'annual rate, ratio from 0 to 1; or spread:<signed bps> relative to market', minimum: 0, maximum: 1, persistent: true, engineActions: ['adjustRate'] },
   { id: 'policy.deposit.term_tenor', area: 'Customers', label: 'Fixed-term savings tenor', description: 'Contractual tenor for new fixed-term savings.', formFields: ['termDepositTenorMonths'], category: 'standing-policy', guiLocation: 'Deposits / Fixed-term savings / Term', units: 'months', choices: [12, 24, 36], persistent: true, engineActions: ['setTermDepositPolicy'] },
-  { id: 'policy.deposit.corporate_rate', area: 'Customers', label: 'Business deposit rate', description: 'Single offer applied to both corporate operating and non-operating deposits.', formFields: ['corporateDepositRate'], category: 'standing-policy', guiLocation: 'Deposits / Business deposits', units: 'annual rate, ratio from 0 to 1', minimum: 0, maximum: 1, persistent: true, engineActions: ['adjustRate'] },
-  { id: 'policy.loan.mortgage_rate', area: 'Lending', label: 'Mortgage new rate', description: 'Rate for new mortgage lending.', formFields: ['mortgageRate'], category: 'standing-policy', guiLocation: 'Lending / Mortgages / New rate', units: 'annual rate, ratio from 0 to 1', minimum: 0, maximum: 1, persistent: true, engineActions: ['adjustRate'] },
+  { id: 'policy.deposit.corporate_rate', area: 'Customers', label: 'Business deposit rate', description: 'Single offer applied to both corporate operating and non-operating deposits.', formFields: ['corporateDepositRate'], category: 'standing-policy', guiLocation: 'Deposits / Business deposits', units: 'annual rate, ratio from 0 to 1; or spread:<signed bps> relative to market', minimum: 0, maximum: 1, persistent: true, engineActions: ['adjustRate'] },
+  { id: 'policy.loan.mortgage_rate', area: 'Lending', label: 'Mortgage new rate', description: 'Rate for new mortgage lending.', formFields: ['mortgageRate'], category: 'standing-policy', guiLocation: 'Lending / Mortgages / New rate', units: 'annual rate, ratio from 0 to 1; or spread:<signed bps> relative to market', minimum: 0, maximum: 1, persistent: true, engineActions: ['adjustRate'] },
   { id: 'policy.loan.mortgage_selectivity', area: 'Lending', label: 'Mortgage selectivity', description: 'Selectivity for new mortgage lending.', formFields: ['mortgageUnderwritingTightness'], category: 'standing-policy', guiLocation: 'Lending / Mortgages / New lending selectivity', units: 'ratio', minimum: 0, maximum: 1, increment: 0.05, persistent: true, engineActions: ['setUnderwriting'] },
   { id: 'policy.loan.mortgage_ltv', area: 'Lending', label: 'Mortgage maximum LTV', description: 'Maximum LTV permitted for new mortgages.', formFields: ['mortgageMaxLtv'], category: 'standing-policy', guiLocation: 'Lending / Mortgages / Maximum LTV', units: 'ratio', choices: [0.6, 0.75, 0.85, 0.9, 0.95], persistent: true, engineActions: ['setMortgagePolicy'] },
   { id: 'policy.loan.mortgage_fixed_period', area: 'Lending', label: 'Mortgage initial fixed period', description: 'Initial fixed-rate period for new mortgages.', formFields: ['mortgageFixedPeriodMonths'], category: 'standing-policy', guiLocation: 'Lending / Mortgages / Initial fixed period', units: 'months', choices: [24, 36, 60], persistent: true, engineActions: ['setMortgagePolicy'] },
-  { id: 'policy.loan.consumer_rate', area: 'Lending', label: 'Personal-credit new rate', description: 'Rate for new personal-credit lending.', formFields: ['consumerLoanRate'], category: 'standing-policy', guiLocation: 'Lending / Personal credit / New rate', units: 'annual rate, ratio from 0 to 1', minimum: 0, maximum: 1, persistent: true, engineActions: ['adjustRate'] },
+  { id: 'policy.loan.consumer_rate', area: 'Lending', label: 'Personal-credit new rate', description: 'Rate for new personal-credit lending.', formFields: ['consumerLoanRate'], category: 'standing-policy', guiLocation: 'Lending / Personal credit / New rate', units: 'annual rate, ratio from 0 to 1; or spread:<signed bps> relative to market', minimum: 0, maximum: 1, persistent: true, engineActions: ['adjustRate'] },
   { id: 'policy.loan.consumer_selectivity', area: 'Lending', label: 'Personal-credit selectivity', description: 'Selectivity for new personal-credit lending.', formFields: ['consumerUnderwritingTightness'], category: 'standing-policy', guiLocation: 'Lending / Personal credit / New lending selectivity', units: 'ratio', minimum: 0, maximum: 1, increment: 0.05, persistent: true, engineActions: ['setUnderwriting'] },
-  { id: 'policy.loan.corporate_rate', area: 'Lending', label: 'SME and business new rate', description: 'Rate for new SME and business lending.', formFields: ['corporateLoanRate'], category: 'standing-policy', guiLocation: 'Lending / SME and business / New rate', units: 'annual rate, ratio from 0 to 1', minimum: 0, maximum: 1, persistent: true, engineActions: ['adjustRate'] },
+  { id: 'policy.loan.corporate_rate', area: 'Lending', label: 'SME and business new rate', description: 'Rate for new SME and business lending.', formFields: ['corporateLoanRate'], category: 'standing-policy', guiLocation: 'Lending / SME and business / New rate', units: 'annual rate, ratio from 0 to 1; or spread:<signed bps> relative to market', minimum: 0, maximum: 1, persistent: true, engineActions: ['adjustRate'] },
   { id: 'policy.loan.corporate_selectivity', area: 'Lending', label: 'SME and business selectivity', description: 'Selectivity for new SME and business lending.', formFields: ['corporateUnderwritingTightness'], category: 'standing-policy', guiLocation: 'Lending / SME and business / New lending selectivity', units: 'ratio', minimum: 0, maximum: 1, increment: 0.05, persistent: true, engineActions: ['setUnderwriting'] },
   { id: 'policy.capital.dividend_payout', area: 'Capital', label: 'Profit payout', description: 'Share of positive net income paid to shareholders.', formFields: ['dividendPayoutRatio'], category: 'standing-policy', guiLocation: 'Finance & Capital / Share of profit paid out', units: 'ratio from 0 to 1', minimum: 0, maximum: 1, persistent: true, engineActions: ['setCapitalPolicy'] },
   { id: 'policy.capital.risk_appetite', area: 'Capital', label: 'Board risk appetite', description: 'Internal capital, leverage, liquidity and IRRBB EVE targets. Targets apply on the next close and persist until changed.', formFields: [], category: 'pending-policy', guiLocation: 'Finance & Capital / Board risk appetite; Risk & Regulatory', units: 'ratios and GBP EVE limit', persistent: true, engineActions: ['setRiskAppetite'] },
@@ -233,6 +234,8 @@ export interface ParsedActionFormInputs {
 export interface PlayerValidationContext {
   /** Restrict a capital-markets draft to the ticket catalogue shown in the active management area. */
   capitalMarketsArea?: 'Capital' | 'Treasury';
+  /** Current opening market for evaluating standing rate instructions. */
+  bankState?: BankState;
 }
 
 export interface StepPreview {
@@ -253,14 +256,13 @@ export const parseActionFormInputs = (state: ActionFormState, context: PlayerVal
   const values: Partial<Record<keyof ActionFormState, number>> = {};
 
   rateFields.forEach((field) => {
-    const parsed = parseRateInput(state[field]);
-    if (parsed.error) {
-      errors[field] = parsed.error;
+    if (!isRatePricingField(field)) return;
+    const pricing = resolveRatePricing(state[field], context.bankState ? marketRateFor(field, context.bankState) : undefined);
+    if (pricing.error) {
+      errors[field] = pricing.error;
       return;
     }
-    if (parsed.value !== undefined) {
-      values[field] = parsed.value;
-    }
+    if (pricing.effectiveRate !== undefined) values[field] = pricing.effectiveRate;
   });
 
   underwritingFields.forEach((field) => {
@@ -387,7 +389,14 @@ export const buildActionsFromParsed = (
   queuedTransactions?: readonly PlayerOneOffTransactionAction[],
 ): PlayerAction[] => {
   const actions: PlayerAction[] = [];
-  const values = parsed.values;
+  const values = { ...parsed.values };
+  // Resolve at the opening market of this specific month, including preview and
+  // callers that only validated the form's syntax.
+  for (const field of rateFields) {
+    if (!isRatePricingField(field)) continue;
+    const pricing = resolveRatePricing(formState[field], marketRateFor(field, currentState));
+    values[field] = pricing.error ? undefined : pricing.effectiveRate;
+  }
 
   if (values.retailCurrentAccountRate !== undefined) {
     [LiabilityProductType.RetailCurrentAccounts].forEach(

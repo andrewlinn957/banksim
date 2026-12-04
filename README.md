@@ -39,6 +39,10 @@ Set the rates offered on:
 
 For fixed-term savings, you also choose a term of one, two or three years.
 
+Each deposit and lending pricing card has an independent Rate / Spread toggle. Rate mode fixes the absolute annual offer; Spread mode holds a signed basis-point gap to the product's displayed market benchmark across monthly closes. Effective rates are capped at 0–100% without changing the chosen spread. Fixed-term savings use the one-year market benchmark. Existing contracts retain their contractual pricing rules.
+
+For the evaluation API, use the existing pricing control IDs with numeric annual ratios for absolute rates or strings such as `spread:-50` and `spread:+125` for relative pricing. `get_controls` reports the mode, reference rate, spread, effective rate and cap status in `ratePricing`.
+
 Deposit pricing affects balance growth, churn, interest expense, funding stability and confidence. Fixed-term deposits provide more stable funding, but they also create future maturity concentrations.
 
 ### Lending
