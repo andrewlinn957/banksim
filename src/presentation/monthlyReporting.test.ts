@@ -35,7 +35,10 @@ describe('monthly reporting history', () => {
       expect(departmentSummary(department, state, compact)).toEqual(departmentSummary(department, state, full));
     }
     for (const period of [3, 12] as const) {
-      expect(buildPerformanceReportData(compact, period)).toEqual(buildPerformanceReportData(full, period));
+      const { barHeightPx: compactBar, ...compactData } = buildPerformanceReportData(compact, period);
+      const { barHeightPx: fullBar, ...fullData } = buildPerformanceReportData(full, period);
+      expect(compactData).toEqual(fullData);
+      expect(compactData.visiblePeriods.map(p => compactBar(p.profit))).toEqual(fullData.visiblePeriods.map(p => fullBar(p.profit)));
     }
     for (const unit of ['ratio', 'money', 'headroom'] as CapitalHistoryUnit[]) {
       const selected = CAPITAL_HISTORY_MEASURES.filter(measure => measure.unit === unit).map(measure => measure.label);

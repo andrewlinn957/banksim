@@ -111,3 +111,25 @@ test('incremental autosave commits each historical month and rejects a stale tab
   await page.reload();
   await expect(page.locator('.clock-date')).toHaveText(date.replace(/\n/g, ''));
 });
+
+test('a failed autosave transaction preserves the previous committed month', async ({ page }) => {
+  await page.goto('/');
+  await page.getByText('Settings', { exact: true }).click();
+  await expect(page.getByRole('status', { name: 'Browser autosave' })).toHaveText(/^Game autosaved in this browser\. Last committed: month 0/);
+  const openingDate = await page.locator('.clock-date').innerText();
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function(value, key) {
+      if (this.name === 'games' && key === 'active') throw new DOMException('Simulated storage exhaustion', 'QuotaExceededError');
+      return put.call(this, value, key);
+    };
+  });
+  await page.getByLabel('Advance time').selectOption('month');
+  await page.getByRole('button', { name: '▶ Run', exact: true }).click();
+  await expect(page.locator('.post-close-links')).toHaveCount(1);
+  await expect(page.getByRole('status', { name: 'Browser autosave' })).toContainText('Last committed: month 0');
+  await expect(page.getByRole('alert').filter({ hasText: /save/i })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.clock-date')).toHaveText(openingDate.replace(/\n/g, ''));
+  await expect(page.locator('.post-close-links')).toHaveCount(0);
+});

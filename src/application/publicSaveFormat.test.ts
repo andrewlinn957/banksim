@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { encodePlayerSessionState } from './sessionCodec';
 import { prepareScenarioSession } from './scenarioSession';
 import { SimulationController } from './simulationController';
 import { createPlayerSessionState, closePlayerSessionMonth } from './playerSession';
@@ -26,6 +27,18 @@ describe('portable public game snapshot', () => {
     expect(continued.accepted).toBe(true);
     expect(reference.accepted).toBe(true);
     expect(compactBrowserSession(continued.session)).toEqual(compactBrowserSession(reference.session));
+  });
+  it('migrates legacy compressed saves with complete history', async () => {
+    const prepared = prepareScenarioSession(null);
+    const controller = new SimulationController(prepared.config);
+    const initial = createPlayerSessionState({ runId: 'legacy-save', scenarioId: null, prepared, controller });
+    const closed = closePlayerSessionMonth(initial, controller);
+    if (!closed.accepted) throw Error('Initial close failed');
+    const legacy = encodePlayerSessionState(closed.session);
+    const bytes = await readSaveBytes(new Blob([legacy]).stream().pipeThrough(new CompressionStream('gzip')), 8 * 1024 * 1024);
+    const restored = await expandGameSave(bytes);
+    expect(restored).toEqual(compactBrowserSession(closed.session));
+    expect(restored.stateHistory).toHaveLength(2);
   });
   it('normalizes codes and rejects over-limit streams and corrupt gzip', async () => {
     const code = '0123456789ABCDEFGHJK';
