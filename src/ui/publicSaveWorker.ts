@@ -1,8 +1,9 @@
 import type { BrowserPlayerSession } from '../application/playerSession';
-import { compressGameSave, expandGameSave } from '../application/publicSaveFormat';
+import { encodeProductionSave, decodeProductionSave, type LoadedBrowserSession } from '../application/productionReplaySave';
+import type { SparseMonth } from '../application/replaySavePrototype';
 
-type CodecRequest = { kind: 'compress'; session: BrowserPlayerSession } | { kind: 'expand'; bytes: ArrayBuffer };
-type CodecResponse = { ok: true; result: ArrayBuffer | BrowserPlayerSession } | { ok: false; error: string };
+type CodecRequest = { kind: 'compress'; session: BrowserPlayerSession; sparse?: SparseMonth[] } | { kind: 'expand'; bytes: ArrayBuffer };
+type CodecResponse = { ok: true; result: ArrayBuffer | LoadedBrowserSession } | { ok: false; error: string };
 
 const scope = self as unknown as {
   onmessage: ((event: MessageEvent<CodecRequest>) => void) | null;
@@ -10,7 +11,7 @@ const scope = self as unknown as {
 };
 scope.onmessage = async ({ data }) => {
   try {
-    const result = data.kind === 'compress' ? await compressGameSave(data.session) : await expandGameSave(data.bytes);
+    const result = data.kind === 'compress' ? await encodeProductionSave(data.session, data.sparse) : await decodeProductionSave(data.bytes);
     scope.postMessage({ ok: true, result }, result instanceof ArrayBuffer ? [result] : []);
   } catch (error) {
     scope.postMessage({ ok: false, error: error instanceof Error ? error.message : 'Unable to process the save.' });

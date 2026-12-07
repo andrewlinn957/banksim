@@ -9,7 +9,8 @@ import Boardroom from './components/Boardroom';
 import FunctionalNavigation from './components/FunctionalNavigation';
 import FunctionalReportNavigation from './components/FunctionalReportNavigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { initialState } from './config/initialState';
+import { captureSparseMonth, type SparseMonth } from './application/replaySavePrototype';
+import { postClosePolicy, type LoadedBrowserSession } from './application/productionReplaySave';
 import { baseConfig } from './config/baseConfig';
 import { BankState } from './domain/bankState';
 import { PlayerAction } from './domain/actions';
@@ -61,11 +62,13 @@ import { SEED_SCHEME_VERSION } from './engine/seedScheme';
 import { useBrowserAutosave } from './ui/browserAutosave';
 import SaveCodeDialog from './components/SaveCodeDialog';
 
+// Use the same seeded opening as the scenario/replay application layer.
+const initialState = prepareScenarioSession(null).state;
 let fallbackRunIdSequence = 0;
 const createBrowserRunId = (): string => `browser-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${++fallbackRunIdSequence}`}`;
 
 
-const App = ({ initialSession, onRestore }: { initialSession?: BrowserPlayerSession; onRestore?: (session: BrowserPlayerSession) => void } = {}) => {
+const App = ({ initialSession, onRestore }: { initialSession?: LoadedBrowserSession; onRestore?: (session: LoadedBrowserSession) => void } = {}) => {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [simConfig, setSimConfig] = useState<SimulationConfig>(initialSession?.config ?? baseConfig);
   const controller = useMemo(() => new SimulationController(simConfig), [simConfig]);
@@ -74,6 +77,11 @@ const App = ({ initialSession, onRestore }: { initialSession?: BrowserPlayerSess
   const [browserRunId, setBrowserRunId] = useState(() => initialSession?.runId ?? createBrowserRunId());
   const [openingState, setOpeningState] = useState<BankState>(initialSession?.openingState ?? initialState);
   const [stateHistory, setStateHistory] = useState<MonthlyReportingRecord[]>(() => initialSession?.stateHistory ?? [createMonthlyReportingRecord(initialState)]);
+  const [sparseJournal, setSparseJournal] = useState<SparseMonth[] | undefined>(() =>
+    initialSession?.replayPolicy ?? (initialSession?.timeline.length ? undefined : []));
+  const postCloseForm = useRef(initialSession
+    ? postClosePolicy(initialSession, initialSession.replayPolicy)
+    : createActionFormState(initialState, baseConfig));
   const [eventLog, setEventLog] = useState<SimulationEvent[]>(initialSession?.eventLog ?? []);
   const [actionForm, setActionForm] = useState<ActionFormState>(() => initialSession?.actionForm ?? createActionFormState(initialState, baseConfig));
   const [queuedTransactions, setQueuedTransactions] = useState<QueuedPlayerTransaction[]>(initialSession?.queuedTransactions ?? []);
@@ -145,7 +153,7 @@ const App = ({ initialSession, onRestore }: { initialSession?: BrowserPlayerSess
     safetyPauseDisableArmed: false,
     status: bankState.status.hasFailed ? 'bank_failure' : 'active',
   }), [browserRunId, sessionRevision, sessionSeed, activeScenarioId, scenarioDefinition, simConfig, openingState, stateHistory, bankState, eventLog, lastAttribution, actionForm, capitalMarketsDraftArea, queuedTransactions, nextTransactionId, pendingRiskAppetite, currentTimeline, currentSnapshots, safetyPause]);
-  const autosave = useBrowserAutosave(currentPlayerSession);
+  const autosave = useBrowserAutosave(currentPlayerSession, sparseJournal);
   const openSaveDialog = (mode: 'save' | 'load') => { pauseClock(); setSaveDialog(mode); };
   const threeYearPlanEnabled = Boolean(bankState.threeYearPlan?.enabled);
   const canToggleThreeYearPlan = activeScenarioId === null && bankState.time.step === stateHistory[0].time.step;
@@ -155,6 +163,7 @@ const App = ({ initialSession, onRestore }: { initialSession?: BrowserPlayerSess
     const nextState: BankState = { ...bankState, threeYearPlan: enabled ? createDefaultThreeYearPlan(bankState) : undefined };
     setSimConfig(nextConfig); setBankState(nextState); setOpeningState(nextState); setStateHistory([createMonthlyReportingRecord(nextState)]); setBrowserRunId(createBrowserRunId());
     setQueuedTransactions([]); setNextTransactionId(1); setActionForm((current) => clearOneOffTransactions(current)); setSessionRevision(0); runSession.reset(nextState);
+    setSparseJournal([]); postCloseForm.current = createActionFormState(nextState, nextConfig);
   };
 
   const totalEquity = useMemo(
@@ -244,6 +253,11 @@ const App = ({ initialSession, onRestore }: { initialSession?: BrowserPlayerSess
       return;
     }
     const { session, actions, shocks } = close;
+    if (sparseJournal) {
+      const row = captureSparseMonth({ ...currentSession, actionForm: postCloseForm.current }, currentSession);
+      setSparseJournal([...sparseJournal, row]);
+    }
+    postCloseForm.current = session.actionForm;
     if (automatic) clock.afterAutomaticStep(session.bankState, simConfig);
     else clock.afterManualStep();
     setPendingRiskAppetite(undefined);
@@ -360,6 +374,7 @@ const App = ({ initialSession, onRestore }: { initialSession?: BrowserPlayerSess
     setSelectedScenarioId(scenarioId);
     setBrowserRunId(createBrowserRunId());
     runSession.reset(scenarioState);
+    setSparseJournal([]); postCloseForm.current = prepared.actionForm;
     setActionForm(prepared.actionForm);
   };
 
@@ -376,7 +391,7 @@ const App = ({ initialSession, onRestore }: { initialSession?: BrowserPlayerSess
         <div className="masthead-actions"><button className="button" onClick={() => handleStartScenario(null, true)}>New game</button><button className="button ghost" onClick={() => void handleExtractRun()}>{extractStatus==='copied'?'Copied JSON':extractStatus==='failed'?'Copy failed':'Export run'}</button><details className="settings-menu"><summary>Settings</summary><div><small role="status" aria-label="Browser autosave">{autosave}</small><button className="button" onClick={() => openSaveDialog('save')}>Generate save code</button><button className="button" onClick={() => openSaveDialog('load')}>Load save code</button><button className="button ghost" onClick={handleSaveCurrentRun}>Save run for comparison</button><button className="button ghost" onClick={()=>openReport('Events')}>Event log</button><button className="button ghost" onClick={()=>openReport('Reconciliations')}>Reconciliations</button><button className="button ghost" onClick={()=>setTheme(t=>t==='light'?'dark':'light')}>Use {theme==='light'?'dark':'light'} theme</button><label className="clock-safety"><input type="checkbox" checked={threeYearPlanEnabled} disabled={!canToggleThreeYearPlan} onChange={e=>setThreeYearPlanMode(e.target.checked)}/>Three-year plan mode</label><label>Speed<select value={clockSpeed} onChange={e=>setClockSpeed(Number(e.target.value))}><option value={1500}>1×</option><option value={450}>3×</option></select></label><label className="clock-safety"><input type="checkbox" checked={safetyPause} onChange={e=>setSafetyPause(e.target.checked)}/>Pause when buffers need attention</label></div></details></div>
       </header>
       {autosave.startsWith('Autosave failed') && <p role="alert" className="browser-save-warning">{autosave}</p>}
-      {saveDialog && <SaveCodeDialog mode={saveDialog} session={currentPlayerSession} onClose={() => setSaveDialog(null)} onRestore={restored => { if (window.confirm('Load this game? It replaces your browser autosave.')) onRestore?.(restored); }}/>}
+      {saveDialog && <SaveCodeDialog mode={saveDialog} session={currentPlayerSession} sparse={sparseJournal} onClose={() => setSaveDialog(null)} onRestore={restored => { if (window.confirm('Load this game? It replaces your browser autosave.')) onRestore?.(restored); }}/>}
       <FunctionalNavigation
         activeTab={activeTab}
         activeDepartment={navigationDepartment}

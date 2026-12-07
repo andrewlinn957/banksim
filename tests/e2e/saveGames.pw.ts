@@ -58,6 +58,7 @@ test('save code restores a snapshot in a separate browser context', async ({ pag
   await dialog.getByRole('button', { name: 'Generate code' }).click();
   await expect(dialog.getByLabel('Save code')).toHaveValue(code);
   expect(snapshot?.length).toBeGreaterThan(0);
+  expect(snapshot!.length).toBeLessThan(8192);
   const context = await browser.newContext();
   try {
     const other = await context.newPage();
@@ -78,7 +79,7 @@ test('save code restores a snapshot in a separate browser context', async ({ pag
   } finally { await context.close(); }
 });
 
-test('incremental autosave commits each historical month and rejects a stale tab', async ({ page, context }) => {
+test('replay autosave commits each historical month and rejects a stale tab', async ({ page, context }) => {
   await page.goto('/');
   const openSettings = (p: typeof page) => p.getByText('Settings', { exact: true }).click();
   await openSettings(page);
@@ -94,19 +95,23 @@ test('incremental autosave commits each historical month and rejects a stale tab
   await stale.getByLabel('Advance time').selectOption('month');
   await stale.getByRole('button', { name: '▶ Run', exact: true }).click();
   await expect(stale.getByRole('status', { name: 'Browser autosave' })).toHaveText(/^Game autosaved in this browser\. Last committed: month 1/);
-  const count = await stale.evaluate(() => new Promise<number>((resolve, reject) => {
+  const stored = await stale.evaluate(() => new Promise<{count: number; bytes: number; replay: boolean}>((resolve, reject) => {
     const request = indexedDB.open('banksim-browser-saves', 2);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;
-      const tx = db.transaction('history', 'readonly');
+      const tx = db.transaction(['history','games'], 'readonly');
       const count = tx.objectStore('history').count();
-      count.onsuccess = () => resolve(count.result);
-      tx.oncomplete = () => db.close();
+      const bytes = tx.objectStore('games').get('replay');
+      const head = tx.objectStore('games').get('active');
+      tx.oncomplete = () => { db.close(); resolve({count: count.result, bytes: bytes.result?.byteLength ?? 0, replay: head.result?.replay === true}); };
       tx.onabort = () => { db.close(); reject(tx.error); };
     };
   }));
-  expect(count).toBe(2);
+  expect(stored.count).toBe(0);
+  expect(stored.replay).toBe(true);
+  expect(stored.bytes).toBeGreaterThan(0);
+  expect(stored.bytes).toBeLessThan(8192);
   const date = await stale.locator('.clock-date').innerText();
   await page.reload();
   await expect(page.locator('.clock-date')).toHaveText(date.replace(/\n/g, ''));
