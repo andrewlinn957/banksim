@@ -507,3 +507,7 @@ export const canonicalBankStateHash = async (state: BankState): Promise<string> 
   const digest = await cryptoProvider.subtle.digest('SHA-256', bytes);
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 };
+
+/** Lossless JSON value encoding shared with experimental replay saves. */
+export const encodeReplayValue = (value: unknown): string => JSON.stringify(encodeCompactNode(value));
+export const decodeReplayValue = (text: string): unknown => decodeCompactNode(JSON.parse(text));

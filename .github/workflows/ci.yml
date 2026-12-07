@@ -71,3 +71,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tsx scripts/benchmark-browser-save.ts
+
+  replay-save-prototype:
+    name: Replay save sizing and exact reconstruction
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx tsx scripts/benchmark-replay-save.ts

@@ -195,7 +195,7 @@ const at1Raise = (amount: number): PlayerAction => ({
   maxSpreadBps: 1300,
 });
 
-const actionsForStrategy = (strategy: CalibrationStrategyId, state: BankState, month: number): PlayerAction[] => {
+export const actionsForStrategy = (strategy: CalibrationStrategyId, state: BankState, month: number): PlayerAction[] => {
   if (strategy === 'unmanaged') return [];
 
   const cash = productBalance(state, AssetProductType.CashReserves);
