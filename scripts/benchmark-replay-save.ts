@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { cloneBankState } from '../src/engine/clone';
+import type { Shock } from '../src/domain/shocks';
 import { prepareScenarioSession } from '../src/application/scenarioSession';
 import { SimulationController } from '../src/application/simulationController';
 import { createPlayerSessionState, closePlayerSessionMonth, type BrowserPlayerSession } from '../src/application/playerSession';
@@ -101,9 +103,11 @@ async function calibration(strategy: CalibrationStrategyId, seed: number) {
   // an action-journal benchmark, not a reproduction of the calibration harness's opening config.
   for (let month = 0; month < 120 && session.status === 'active'; month++) {
     const actions = actionsForStrategy(strategy, session.bankState, month);
-    const shocks = [];
+    const shocks: Shock[] = [];
     const result = controller.step(session.bankState, actions, shocks, session.runId);
-    const state = result.nextState;
+    // Match the public month-close contract, which clones the engine output and
+    // normalizes optional fields before committing its canonical state hash.
+    const state = cloneBankState(result.nextState);
     session = { ...session, revision: session.revision + 1, bankState: state,
       stateHistory: [...session.stateHistory, createMonthlyReportingRecord(state)],
       timeline: [...session.timeline, { step: state.time.step, actions, shocks }],
