@@ -1,24 +1,60 @@
 import { useEffect, useState } from 'react';
 import type { PlayerSessionState } from '../application/playerSession';
-import { encodePlayerSessionState } from '../application/sessionCodec';
-import { decodeBrowserSession } from '../application/publicSaveFormat';
+import type { BankState } from '../domain/bankState';
+import { decodeBrowserSession, validateBrowserSession } from '../application/publicSaveFormat';
 
 const DATABASE = 'banksim-browser-saves';
 const STORE = 'games';
+const HISTORY = 'history';
 const ACTIVE = 'active';
+const LIVE = 'live';
+const FORMAT = 2;
+
+interface Manifest {
+  format: typeof FORMAT;
+  commit: string;
+  count: number;
+}
+type LiveSession = Omit<PlayerSessionState, 'stateHistory'>;
+type Head = string | Manifest | undefined;
 let database: Promise<IDBDatabase> | undefined;
 let pendingWrite: Promise<void> = Promise.resolve();
+let observedHead: Head;
+let committedHistory: readonly BankState[] = [];
+let committedLabel: string | undefined;
+
+const isManifest = (value: unknown): value is Manifest => {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Partial<Manifest>;
+  return record.format === FORMAT && typeof record.commit === 'string' &&
+    Number.isSafeInteger(record.count) && Number(record.count) >= 1;
+};
+const sameHead = (a: unknown, b: Head): boolean =>
+  isManifest(a) && isManifest(b) ? a.commit === b.commit : a === b;
+const label = (session: PlayerSessionState): string => {
+  const month = session.bankState.time.step - session.openingState.time.step;
+  const date = session.bankState.time.date.toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+  return 'month ' + month + ' (' + date + ')';
+};
 
 const openDatabase = (): Promise<IDBDatabase> => {
   if (!database) {
     database = new Promise<IDBDatabase>((resolve, reject) => {
       if (!globalThis.indexedDB) { reject(new Error('Browser storage is unavailable.')); return; }
-      const request = indexedDB.open(DATABASE, 1);
-      request.onupgradeneeded = () => request.result.createObjectStore(STORE);
+      const request = indexedDB.open(DATABASE, FORMAT);
+      let blocked = false;
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE);
+        if (!request.result.objectStoreNames.contains(HISTORY)) request.result.createObjectStore(HISTORY);
+      };
       request.onerror = () => reject(request.error ?? new Error('Cannot open browser storage.'));
-      request.onblocked = () => reject(new Error('Browser storage is blocked by another tab.'));
+      request.onblocked = () => {
+        blocked = true;
+        reject(new Error('Browser storage is blocked by another tab. Close other BankSim tabs and reload.'));
+      };
       request.onsuccess = () => {
         const db = request.result;
+        if (blocked) { db.close(); return; }
         db.onversionchange = () => { db.close(); database = undefined; };
         resolve(db);
       };
@@ -30,43 +66,109 @@ const openDatabase = (): Promise<IDBDatabase> => {
 export const loadBrowserGame = async (): Promise<PlayerSessionState | undefined> => {
   await pendingWrite;
   const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readonly');
+  const records = await new Promise<{ head: unknown; live?: unknown; history?: unknown[] }>((resolve, reject) => {
+    const tx = db.transaction([STORE, HISTORY], 'readonly');
+    const result: { head: unknown; live?: unknown; history?: unknown[] } = { head: undefined };
     const req = tx.objectStore(STORE).get(ACTIVE);
-    req.onerror = () => reject(req.error);
     req.onsuccess = () => {
-      try {
-        resolve(req.result === undefined ? undefined : decodeBrowserSession(req.result));
-      } catch (error) { reject(error); }
+      result.head = req.result;
+      if (isManifest(req.result)) {
+        const live = tx.objectStore(STORE).get(LIVE);
+        live.onsuccess = () => { result.live = live.result; };
+        const history = tx.objectStore(HISTORY).getAll();
+        history.onsuccess = () => { result.history = history.result; };
+      }
     };
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = () => reject(tx.error ?? new Error('Browser save read was aborted.'));
+    tx.onerror = () => reject(tx.error ?? new Error('Browser save read failed.'));
   });
+  committedHistory = [];
+  committedLabel = undefined;
+  const head = records.head;
+  if (head === undefined) { observedHead = undefined; return undefined; }
+  if (typeof head === 'string') {
+    // Leave the legacy string in place until the replacement transaction commits.
+    observedHead = head;
+    const session = decodeBrowserSession(head);
+    committedLabel = label(session);
+    return session;
+  }
+  if (!isManifest(head)) throw new Error('Unrecognised browser save format.');
+  observedHead = head;
+  if (!records.live || !records.history || records.history.length !== head.count) {
+    throw new Error('Browser save history is incomplete.');
+  }
+  const session = validateBrowserSession({ ...(records.live as LiveSession), stateHistory: records.history } as PlayerSessionState);
+  committedHistory = session.stateHistory;
+  committedLabel = label(session);
+  return session;
 };
 
-// Serialize writes so an older asynchronous save cannot overwrite a later load or new game.
+// The manifest, current session and any new immutable historical months commit together.
+// Comparing the previous manifest inside the transaction prevents a stale tab overwriting a newer game.
 export const saveBrowserGame = (session: PlayerSessionState): Promise<void> => {
   const write = pendingWrite.catch(() => {}).then(async () => {
+    validateBrowserSession(session);
     const db = await openDatabase();
-    const encoded = encodePlayerSessionState(session);
+    const { stateHistory, ...live } = session;
+    const manifest: Manifest = {
+      format: FORMAT,
+      commit: globalThis.crypto.randomUUID(),
+      count: stateHistory.length,
+    };
+    const previous = observedHead;
+    // Reuse only the actual immutable history objects observed in this tab. An imported
+    // save can have the same run ID and step numbers but a different history.
+    const append = isManifest(previous) && committedHistory.length === previous.count &&
+      committedHistory.length <= stateHistory.length &&
+      committedHistory.every((state, index) => state === stateHistory[index]);
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).put(encoded, ACTIVE);
+      const tx = db.transaction([STORE, HISTORY], 'readwrite');
+      const games = tx.objectStore(STORE);
+      const history = tx.objectStore(HISTORY);
+      let failure: unknown;
       tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error ?? new Error('Browser save was aborted.'));
-      tx.onerror = () => reject(tx.error ?? new Error('Browser save failed.'));
+      tx.onabort = () => reject(failure ?? tx.error ?? new Error('Browser save was aborted.'));
+      tx.onerror = () => { /* request errors abort the transaction; report through onabort */ };
+      const req = games.get(ACTIVE);
+      req.onsuccess = () => {
+        try {
+          if (!sameHead(req.result, previous)) {
+            throw new Error('Another tab changed the browser save. Reload BankSim before saving again.');
+          }
+          if (!append) history.clear();
+          for (let i = append ? committedHistory.length : 0; i < stateHistory.length; i++) {
+            history.put(stateHistory[i], i);
+          }
+          games.put(live satisfies LiveSession, LIVE);
+          games.put(manifest, ACTIVE);
+        } catch (error) {
+          failure = error;
+          tx.abort();
+        }
+      };
     });
+    observedHead = manifest;
+    committedHistory = stateHistory;
+    committedLabel = label(session);
   });
   pendingWrite = write.catch(() => {});
   return write;
 };
 
+const lastCommitted = () => committedLabel ? ' Last committed: ' + committedLabel + '.' : ' No confirmed browser save.';
+
 export const useBrowserAutosave = (session: PlayerSessionState): string => {
-  const [status, setStatus] = useState('Saving to this browser…');
+  const [status, setStatus] = useState('Saving to this browser…' + lastCommitted());
   useEffect(() => {
     let active = true;
-    setStatus('Saving to this browser…');
+    setStatus('Saving to this browser…' + lastCommitted());
     void saveBrowserGame(session).then(
-      () => { if (active) setStatus('Game autosaved in this browser.'); },
-      () => { if (active) setStatus('Autosave failed. Browser storage may be full or unavailable.'); },
+      () => { if (active) setStatus('Game autosaved in this browser.' + lastCommitted()); },
+      (error: unknown) => {
+        if (active) setStatus('Autosave failed. ' + (error instanceof Error ? error.message : 'Browser storage may be full or unavailable.') + lastCommitted());
+      },
     );
     return () => { active = false; };
   }, [session]);

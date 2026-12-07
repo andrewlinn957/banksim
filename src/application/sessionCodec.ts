@@ -320,7 +320,7 @@ const assertBankState: (value: unknown, label: string) => asserts value is BankS
   }
 };
 
-const assertPlayerSession: (value: unknown) => asserts value is PlayerSessionState = (value) => {
+export const assertPlayerSession: (value: unknown) => asserts value is PlayerSessionState = (value) => {
   if (!isRecord(value) || typeof value.runId !== 'string' || value.runId.length === 0 ||
       !Number.isSafeInteger(value.revision) || Number(value.revision) < 0 ||
       !Number.isSafeInteger(value.seed) || Number(value.seed) < 0 ||

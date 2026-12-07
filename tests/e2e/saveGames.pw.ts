@@ -19,7 +19,7 @@ test('browser autosave preserves history, spread, and pending transactions; new 
   await ticket.getByLabel('Target size (£)').fill('100m');
   await ticket.getByRole('button', { name: 'Queue transaction' }).click();
   await settings();
-  await expect(autosave).toHaveText('Game autosaved in this browser.');
+  await expect(autosave).toHaveText(/^Game autosaved in this browser\. Last committed:/);
   await page.reload();
   await expect(page.locator('.clock-date')).toHaveText(date.replace(/\n/g, ''));
   await expect(page.getByRole('button', { name: 'Pause simulation' })).toBeDisabled();
@@ -36,7 +36,7 @@ test('browser autosave preserves history, spread, and pending transactions; new 
   await page.getByRole('button', { name: 'New game', exact: true }).click();
   await expect(page.locator('.post-close-links')).toHaveCount(0);
   await settings();
-  await expect(autosave).toHaveText('Game autosaved in this browser.');
+  await expect(autosave).toHaveText(/^Game autosaved in this browser\. Last committed:/);
   await page.reload();
   await nav.getByRole('button', { name: 'Deposits', exact: true }).click();
   await expect(card.locator('input')).toHaveValue('1.70');
@@ -76,4 +76,38 @@ test('save code restores a snapshot in a separate browser context', async ({ pag
     await other.getByRole('navigation', { name: 'Bank areas' }).getByRole('button', { name: 'Deposits', exact: true }).click();
     await expect(other.getByRole('region', { name: 'Retail current accounts' }).locator('input')).toHaveValue('2.35');
   } finally { await context.close(); }
+});
+
+test('incremental autosave commits each historical month and rejects a stale tab', async ({ page, context }) => {
+  await page.goto('/');
+  const openSettings = (p: typeof page) => p.getByText('Settings', { exact: true }).click();
+  await openSettings(page);
+  await expect(page.getByRole('status', { name: 'Browser autosave' })).toContainText('Last committed: month 0');
+  const stale = await context.newPage();
+  await stale.goto(page.url());
+  await openSettings(stale);
+  await expect(stale.getByRole('status', { name: 'Browser autosave' })).toContainText('Last committed: month 0');
+  // The second tab has acquired the latest commit; the first tab must not overwrite it.
+  await page.getByLabel('Advance time').selectOption('month');
+  await page.getByRole('button', { name: '▶ Run', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Another tab changed the browser save' })).toBeVisible();
+  await stale.getByLabel('Advance time').selectOption('month');
+  await stale.getByRole('button', { name: '▶ Run', exact: true }).click();
+  await expect(stale.getByRole('status', { name: 'Browser autosave' })).toContainText('Last committed: month 1');
+  const count = await stale.evaluate(() => new Promise<number>((resolve, reject) => {
+    const request = indexedDB.open('banksim-browser-saves', 2);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction('history', 'readonly');
+      const count = tx.objectStore('history').count();
+      count.onsuccess = () => resolve(count.result);
+      tx.oncomplete = () => db.close();
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  }));
+  expect(count).toBe(2);
+  const date = await stale.locator('.clock-date').innerText();
+  await page.reload();
+  await expect(page.locator('.clock-date')).toHaveText(date.replace(/\n/g, ''));
 });

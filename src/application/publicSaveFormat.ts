@@ -1,5 +1,5 @@
 import type { PlayerSessionState } from './playerSession';
-import { encodePlayerSessionState, decodePlayerSessionState } from './sessionCodec';
+import { encodePlayerSessionState, decodePlayerSessionState, assertPlayerSession } from './sessionCodec';
 import { SEED_SCHEME_VERSION } from '../engine/seedScheme';
 
 export const MAX_COMPRESSED_SAVE_BYTES = 8 * 1024 * 1024;
@@ -20,14 +20,17 @@ export const formatSaveCode = (value: string): string => {
   return 'BS-' + code.match(/.{4}/g)!.join('-');
 };
 
-export const decodeBrowserSession = (encoded: string): PlayerSessionState => {
-  const session = decodePlayerSessionState(encoded);
+export const validateBrowserSession = (session: unknown): PlayerSessionState => {
+  assertPlayerSession(session);
   if (session.seedSchemeVersion !== SEED_SCHEME_VERSION || session.horizonMonths !== undefined ||
       !['active', 'bank_failure'].includes(session.status)) {
     throw new Error('This save is not a compatible public BankSim game.');
   }
   return session;
 };
+
+export const decodeBrowserSession = (encoded: string): PlayerSessionState =>
+  validateBrowserSession(decodePlayerSessionState(encoded));
 
 // Read bounded streams rather than accepting an arbitrary decompressed payload into memory.
 export const readSaveBytes = async (stream: ReadableStream<Uint8Array>, limit: number): Promise<ArrayBuffer> => {
