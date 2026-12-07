@@ -1,3 +1,4 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { BankState } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
 import { AttributionLineSelection, StepAttribution } from '../domain/attribution';
@@ -14,7 +15,7 @@ export type { RegulatoryMetric } from '../presentation/reports/regulatory';
 
 
 type RegulatoryMetric = RegulatoryMetricType;
-interface Props { state: BankState; history: BankState[]; config: SimulationConfig; metric:RegulatoryMetric; pendingRiskAppetite?:RiskAppetite|null; onRiskAppetite?:(t:RiskAppetite|null)=>void; attribution?: StepAttribution | null; onAttributionLineSelect?: (s: AttributionLineSelection) => void; }
+interface Props { state: BankState; history: ReportingState[]; config: SimulationConfig; metric:RegulatoryMetric; pendingRiskAppetite?:RiskAppetite|null; onRiskAppetite?:(t:RiskAppetite|null)=>void; attribution?: StepAttribution | null; onAttributionLineSelect?: (s: AttributionLineSelection) => void; }
 
 
 

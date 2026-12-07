@@ -1,3 +1,4 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { BankState } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
 import { formatCurrency, formatPct } from '../utils/formatters';
@@ -31,7 +32,7 @@ function FundingStacks({asf,rsf}:{asf:Segment[];rsf:Segment[]}) {
  {stacks.map((parts,i)=>{let positive=0,negative=0;const x=100+i*210;return <g key={i}>{parts.map(p=>{const start=p.value>=0?positive:negative;if(p.value>=0)positive+=p.value;else negative+=p.value;const end=start+p.value;const top=y(Math.max(start,end)),height=Math.abs(y(end)-y(start));return <g key={p.label}><rect x={x} y={top} width="115" height={height} fill={p.color}><title>{p.label}: {formatCurrency(p.value)}</title></rect>{height>24&&<text x={x+57.5} y={top+height/2+5} textAnchor="middle" className="nsfr-stack-value">{formatCurrency(p.value)}</text>}</g>;})}<text x={x+57.5} y={y(positive)-12} textAnchor="middle" fontWeight="700">{formatCurrency(positive+negative)}</text><text x={x+57.5} y="300" textAnchor="middle" fontWeight="700">{i===0?'Available funding':'Required funding'}<tspan x={x+57.5} dy="21">{i===0?'ASF':'RSF'}</tspan></text></g>;})}
  </svg>;
 }
-export default function NsfrDashboard({state,config,history}:{state:BankState;config:SimulationConfig;history:BankState[]}) {
+export default function NsfrDashboard({state,config,history}:{state:BankState;config:SimulationConfig;history:ReportingState[]}) {
  const d=nsfrDashboardData(state,config),required=d.rsf*d.minimum,surplus=d.asf-required;
  const max=Math.max(1.5,d.minimum*1.2,d.target*1.2,Number.isFinite(d.ratio)?d.ratio*1.1:0);
  const ratio=Number.isFinite(d.ratio)?formatPct(d.ratio):'N/A';

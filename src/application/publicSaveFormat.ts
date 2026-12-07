@@ -1,5 +1,7 @@
-import type { PlayerSessionState } from './playerSession';
-import { encodePlayerSessionState, decodePlayerSessionState } from './sessionCodec';
+import type { PlayerSessionState, BrowserPlayerSession } from './playerSession';
+import type { ReportingState } from '../domain/monthlyReportingRecord';
+import { createMonthlyReportingRecord } from '../presentation/monthlyReporting';
+import { encodeBrowserPlayerSessionState, decodeBrowserPlayerSessionState, assertPlayerSession, assertBrowserPlayerSession } from './sessionCodec';
 import { SEED_SCHEME_VERSION } from '../engine/seedScheme';
 
 export const MAX_COMPRESSED_SAVE_BYTES = 8 * 1024 * 1024;
@@ -20,14 +22,31 @@ export const formatSaveCode = (value: string): string => {
   return 'BS-' + code.match(/.{4}/g)!.join('-');
 };
 
-export const decodeBrowserSession = (encoded: string): PlayerSessionState => {
-  const session = decodePlayerSessionState(encoded);
+export const compactBrowserSession = (session: PlayerSessionState<ReportingState>): BrowserPlayerSession => ({
+  ...session, stateHistory: session.stateHistory.map(createMonthlyReportingRecord),
+});
+
+export const validateBrowserSession = (value: unknown): BrowserPlayerSession => {
+  // Legacy IndexedDB strings and the first incremental storage format contain full history.
+  const history = (value as { stateHistory?: unknown } | null)?.stateHistory;
+  let session: BrowserPlayerSession;
+  if (Array.isArray(history) && history.some(record => record && typeof record === 'object' && 'reportingVersion' in record)) {
+    assertBrowserPlayerSession(value);
+    session = value;
+  } else {
+    assertPlayerSession(value);
+    session = compactBrowserSession(value);
+    assertBrowserPlayerSession(session);
+  }
   if (session.seedSchemeVersion !== SEED_SCHEME_VERSION || session.horizonMonths !== undefined ||
       !['active', 'bank_failure'].includes(session.status)) {
     throw new Error('This save is not a compatible public BankSim game.');
   }
   return session;
 };
+
+export const decodeBrowserSession = (encoded: string): BrowserPlayerSession =>
+  validateBrowserSession(decodeBrowserPlayerSessionState(encoded));
 
 // Read bounded streams rather than accepting an arbitrary decompressed payload into memory.
 export const readSaveBytes = async (stream: ReadableStream<Uint8Array>, limit: number): Promise<ArrayBuffer> => {
@@ -49,13 +68,13 @@ export const readSaveBytes = async (stream: ReadableStream<Uint8Array>, limit: n
   return bytes.buffer;
 };
 
-export const compressGameSave = async (session: PlayerSessionState): Promise<ArrayBuffer> => {
-  const blob = new Blob([encodePlayerSessionState(session)]);
+export const compressGameSave = async (session: PlayerSessionState<ReportingState>): Promise<ArrayBuffer> => {
+  const blob = new Blob([encodeBrowserPlayerSessionState(validateBrowserSession(session))]);
   if (blob.size > MAX_EXPANDED_SAVE_BYTES) throw new Error('Game save exceeds the online size limit.');
   return readSaveBytes(blob.stream().pipeThrough(new CompressionStream('gzip')), MAX_COMPRESSED_SAVE_BYTES);
 };
 
-export const expandGameSave = async (bytes: ArrayBuffer): Promise<PlayerSessionState> => {
+export const expandGameSave = async (bytes: ArrayBuffer): Promise<BrowserPlayerSession> => {
   if (bytes.byteLength > MAX_COMPRESSED_SAVE_BYTES) throw new Error('Game save exceeds the size limit.');
   const expanded = await readSaveBytes(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')), MAX_EXPANDED_SAVE_BYTES);
   return decodeBrowserSession(new TextDecoder('utf-8', { fatal: true }).decode(expanded));

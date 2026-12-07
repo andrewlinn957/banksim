@@ -1,9 +1,10 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { useState } from 'react';
 import { BankState } from '../domain/bankState';
 import { formatCurrency, formatPct } from '../utils/formatters';
 import { buildPerformanceReportData } from '../presentation/reports/performance';
 
-export default function PerformanceReport({ history }: { history: BankState[] }) {
+export default function PerformanceReport({ history }: { history: ReportingState[] }) {
   const [period, setPeriod] = useState(3);
   const report = buildPerformanceReportData(history, period as 3 | 12);
   const { periods, visiblePeriods, latest, prior } = report;

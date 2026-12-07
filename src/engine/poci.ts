@@ -1,3 +1,4 @@
+import { simulationMath } from './portableMath';
 import type { BankState } from '../domain/bankState';
 import type { ProductType } from '../domain/enums';
 import type { PociAsset } from '../domain/poci';
@@ -10,7 +11,7 @@ const value = (flows: readonly number[], annualRate: number): number => {
   const monthlyRate = annualRate / 12;
   if (monthlyRate <= -1) throw new Error('Invalid POCI credit-adjusted EIR');
   return flows.reduce((sum, payment, month) =>
-    sum + payment / (1 + monthlyRate) ** (month + 1), 0);
+    sum + payment / simulationMath.pow((1 + monthlyRate), (month + 1)), 0);
 };
 const cashBalance = (state: BankState) =>
   state.financial.balanceSheet.items.find(item => item.productType === AssetProductType.CashReserves);

@@ -1,10 +1,11 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { useState } from 'react';
 import { Line } from 'react-chartjs-2';
 import { Chart as ChartJS, LinearScale, PointElement, LineElement, LineController, Tooltip } from 'chart.js';
 import { BankState } from '../domain/bankState';
 import { buildCapitalHistoryData, CAPITAL_HISTORY_DEFAULTS, formatCapitalHistoryValue, type CapitalHistoryUnit } from '../presentation/reports/capitalHistory';
 ChartJS.register(LineController,LinearScale,PointElement,LineElement,Tooltip);
-export default function CapitalHistory({history}:{history:BankState[]}) {
+export default function CapitalHistory({history}:{history:ReportingState[]}) {
  const [unit,setUnit]=useState<CapitalHistoryUnit>('ratio');
  const [selected,setSelected]=useState(CAPITAL_HISTORY_DEFAULTS.ratio);
  const [years,setYears]=useState('all');

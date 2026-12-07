@@ -1,3 +1,4 @@
+import { simulationMath } from './portableMath';
 /**
  * UK Market Model (macro + rates + spreads)
  *
@@ -47,10 +48,10 @@ const clamp = (v: number, min: number, max: number): number => Math.max(min, Mat
  */
 const sigmoid = (x: number): number => {
   if (x >= 0) {
-    const z = Math.exp(-x);
+    const z = simulationMath.exp(-x);
     return 1 / (1 + z);
   }
-  const z = Math.exp(x);
+  const z = simulationMath.exp(x);
   return z / (1 + z);
 };
 
@@ -63,7 +64,7 @@ const sigmoid = (x: number): number => {
  *
  * TODO: Consider guarding `p` here too; callers must ensure `p` is not 0 or 1.
  */
-const logit = (p: number): number => Math.log(p / (1 - p));
+const logit = (p: number): number => simulationMath.log(p / (1 - p));
 
 /**
  * Purpose: Nelson-Siegel "loading" term 1 for a given maturity.
@@ -76,7 +77,7 @@ const logit = (p: number): number => Math.log(p / (1 - p));
  *
  * TODO: If `mYears` is 0, this divides by 0. Callers should keep maturities > 0.
  */
-const nsLoad1 = (lambda: number, mYears: number): number => (1 - Math.exp(-lambda * mYears)) / (lambda * mYears);
+const nsLoad1 = (lambda: number, mYears: number): number => (1 - simulationMath.exp(-lambda * mYears)) / (lambda * mYears);
 
 /**
  * Purpose: Nelson-Siegel "loading" term 2 for a given maturity.
@@ -85,7 +86,7 @@ const nsLoad1 = (lambda: number, mYears: number): number => (1 - Math.exp(-lambd
  * Side effects: none.
  * Errors: none.
  */
-const nsLoad2 = (lambda: number, mYears: number): number => nsLoad1(lambda, mYears) - Math.exp(-lambda * mYears);
+const nsLoad2 = (lambda: number, mYears: number): number => nsLoad1(lambda, mYears) - simulationMath.exp(-lambda * mYears);
 
 /**
  * Purpose: Solve a 3x3 linear system `A * x = b` using Gaussian elimination.
@@ -312,7 +313,7 @@ const createRng = (seed: number): Rng => {
     // Avoid `log(0)` which would produce `-Infinity`.
     while (u1 <= 0) u1 = uniform();
     const u2 = uniform();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    return simulationMath.sqrt(-2 * simulationMath.log(u1)) * simulationMath.cos(2 * Math.PI * u2);
   };
 
   return {
@@ -362,7 +363,7 @@ const choleskyDecompositionOnce = (matrix: number[][], diagEps: number): number[
         if (sum <= diagEps) {
           throw new Error(`Cholesky decomposition failed: matrix not SPD (diag ${i} = ${sum})`);
         }
-        L[i][j] = Math.sqrt(sum);
+        L[i][j] = simulationMath.sqrt(sum);
       } else {
         const diag = L[j][j];
         if (diag <= diagEps) {
@@ -395,7 +396,7 @@ const choleskyDecomposition = (matrix: number[][]): number[][] => {
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     // If the matrix is "almost SPD" (tiny negative eigenvalues due to rounding),
     // adding a small diagonal jitter can make Cholesky succeed.
-    const jitter = attempt === 0 ? 0 : diagEps * 10 ** (attempt - 1);
+    const jitter = attempt === 0 ? 0 : diagEps * simulationMath.pow(10, (attempt - 1));
     const m =
       jitter === 0
         ? matrix

@@ -1,3 +1,4 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { useState } from 'react';
 import { BankState } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
@@ -324,7 +325,7 @@ export default function LeverageDashboard({
 }: {
   state: BankState;
   config: SimulationConfig;
-  history: BankState[];
+  history: ReportingState[];
 }) {
   const [requirementView, setRequirementView] = useState<RequirementView>('ratio');
   const d = leverageDashboardData(state, config);

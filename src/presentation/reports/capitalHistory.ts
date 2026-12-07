@@ -1,8 +1,8 @@
-import type { BankState } from '../../domain/bankState';
+import type { ReportingState } from '../../domain/monthlyReportingRecord';
 import { formatCurrency, formatPct } from '../../utils/formatters';
 
 export type CapitalHistoryUnit = 'ratio' | 'money' | 'headroom';
-export interface CapitalHistoryMeasure { label: string; unit: CapitalHistoryUnit; dash?: number[]; value: (state: BankState) => number | undefined }
+export interface CapitalHistoryMeasure { label: string; unit: CapitalHistoryUnit; dash?: number[]; value: (state: ReportingState) => number | undefined }
 
 export const CAPITAL_HISTORY_MEASURES: readonly CapitalHistoryMeasure[] = [
   { label: 'CET1', unit: 'ratio', value: (s) => s.risk.riskMetrics.cet1Ratio },
@@ -46,7 +46,7 @@ export const CAPITAL_HISTORY_DEFAULTS: Record<CapitalHistoryUnit, string[]> = {
 export const formatCapitalHistoryValue = (value: number, unit: CapitalHistoryUnit): string =>
   unit === 'money' ? formatCurrency(value) : unit === 'headroom' ? `${(value * 100).toFixed(2)}pp` : formatPct(value);
 
-export const buildCapitalHistoryData = (history: BankState[], unit: CapitalHistoryUnit, selected: readonly string[], years: string) => {
+export const buildCapitalHistoryData = (history: ReportingState[], unit: CapitalHistoryUnit, selected: readonly string[], years: string) => {
   const visible = CAPITAL_HISTORY_MEASURES.filter((measure) => measure.unit === unit);
   const end = history.at(-1)?.time.step ?? 0;
   const points = history.filter((state) => years === 'all' || state.time.step >= end - Number(years) * 12);

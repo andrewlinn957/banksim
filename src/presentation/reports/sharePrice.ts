@@ -1,3 +1,4 @@
+import type { ReportingState } from '../../domain/monthlyReportingRecord';
 import type { BankState } from '../../domain/bankState';
 import { BalanceSheetSide } from '../../domain/enums';
 import type { SimulationConfig } from '../../domain/config';
@@ -22,7 +23,7 @@ export const SHARE_PRICE_SERIES_OPTIONS: SharePriceSeriesOption[] = [
   { key: 'priceToBook', label: 'P/B', yLabel: 'Price / book' },
 ];
 
-const seriesFromHistory = (history: BankState[], selector: (state: BankState) => number): SeriesPoint[] =>
+const seriesFromHistory = (history: ReportingState[], selector: (state: ReportingState) => number): SeriesPoint[] =>
   history.map((snapshot) => ({ step: snapshot.time.step, value: selector(snapshot) }));
 
 export const buildMonthChange = (series: SeriesPoint[]): number | null => {
@@ -37,7 +38,7 @@ export const buildMonthChange = (series: SeriesPoint[]): number | null => {
 export const quotedPe = (price: number, eps: number | null | undefined): number =>
   eps != null && eps > 0 ? price / eps : Number.NaN;
 
-export const buildSharePriceReportData = (state: BankState, history: BankState[], config: SimulationConfig) => {
+export const buildSharePriceReportData = (state: BankState, history: ReportingState[], config: SimulationConfig) => {
   const smoothedEps = state.equityMarket.smoothedAnnualisedEps ?? state.equityMarket.epsTtm;
   const trailingEps = state.equityMarket.trailingEps;
   const valuation = state.periodFlows?.shareValuation;

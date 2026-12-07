@@ -1,3 +1,4 @@
+import { simulationMath } from '../engine/portableMath';
 export const formatCurrency = (v: number, fallback = 'N/A'): string => {
   if (!Number.isFinite(v)) return fallback;
   const billions = v / 1e9;
@@ -63,7 +64,7 @@ export const buildValueTicks = (min: number, max: number, desired = 4): number[]
   const rawStep = span / Math.max(desired, 1);
   if (!Number.isFinite(rawStep) || rawStep === 0) return [localMin, localMax];
 
-  const magnitude = 10 ** Math.floor(Math.log10(Math.abs(rawStep)));
+  const magnitude = simulationMath.pow(10, Math.floor(simulationMath.log10(Math.abs(rawStep))));
   const normalized = rawStep / magnitude;
   let niceNormalized = 1;
   if (normalized > 5) niceNormalized = 10;

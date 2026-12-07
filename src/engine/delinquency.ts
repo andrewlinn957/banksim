@@ -1,3 +1,4 @@
+import { simulationMath } from './portableMath';
 import type { LoanCohort } from '../domain/loanCohorts';
 import type { SimulationConfig } from '../domain/config';
 
@@ -55,7 +56,7 @@ export const advanceCohortArrears = (
   const roll2 = clamp(setting.days31to60RollRate + pressure);
   const roll3 = clamp(setting.days61to89DefaultRate + pressure);
   const annualDefault = clamp(annualPd, 0, .999999);
-  const monthlyDefault = 1 - (1 - annualDefault) ** (1 / 12);
+  const monthlyDefault = 1 - simulationMath.pow((1 - annualDefault), (1 / 12));
   const newArrears = Math.min(performing,
     performing * clamp(monthlyDefault * setting.monthlyEntryPdMultiplier));
   const arrearsDefault = Math.min(third * roll3, gross);

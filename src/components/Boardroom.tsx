@@ -1,3 +1,4 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { ReactNode, useEffect, useRef } from 'react';
 import { BankState } from '../domain/bankState';
 import { Department } from '../game/departments';
@@ -13,7 +14,7 @@ import capitalArt from '../assets/department-capital-engraving.webp';
 
 interface Props {
  state: BankState;
- history: BankState[];
+ history: ReportingState[];
  department: Department | null;
  hasErrors: boolean;
  onDepartment: (department: Department) => void;

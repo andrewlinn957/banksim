@@ -1,3 +1,4 @@
+import { simulationMath } from '../engine/portableMath';
 import { securityEcl } from '../engine/securityImpairment';
 import {
   AssetProductType,
@@ -31,7 +32,7 @@ import type { SimulationConfig } from '../domain/config';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
-const logit = (p: number): number => Math.log(p / (1 - p));
+const logit = (p: number): number => simulationMath.log(p / (1 - p));
 
 const unemploymentToLatent = (u: number, uMin: number, uMax: number): number => {
   const p = clamp01((u - uMin) / (uMax - uMin));

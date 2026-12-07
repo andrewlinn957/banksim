@@ -1,5 +1,6 @@
 import type { BankState } from '../domain/bankState';
-import type { PlayerSessionState } from './playerSession';
+import type { PlayerSessionState, BrowserPlayerSession } from './playerSession';
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { isPlayerOneOffTransactionAction, playerTransactionKindForAction } from './playerTransactions';
 import { AssetProductType } from '../domain/enums';
 import { getCapitalMarketsInstrument } from '../capitalMarkets/catalogue';
@@ -320,7 +321,27 @@ const assertBankState: (value: unknown, label: string) => asserts value is BankS
   }
 };
 
-const assertPlayerSession: (value: unknown) => asserts value is PlayerSessionState = (value) => {
+const assertReportingRecord = (value: unknown, label: string): void => {
+  // Reports share the historical accounting, market, time and risk fields with BankState.
+  assertBankState(value, label);
+  const record = value as unknown as Record<string, unknown>;
+  const carrying = record.loanCarrying;
+  const credit = record.creditStages;
+  const loanAmountsValid = (amounts: unknown) => isRecord(amounts) &&
+    ['gross', 'fundedAllowance', 'net', 'reconciliationDifference'].every(key => isFiniteNumber(amounts[key]));
+  if (record.reportingVersion !== 1 || 'loanCohorts' in record || 'workoutPipelines' in record ||
+      !isRecord(record.loanPipelines) || !isRecord(carrying) || !loanAmountsValid(carrying.total) ||
+      !isRecord(carrying.byProduct) || !Object.values(carrying.byProduct).every(loanAmountsValid) ||
+      !isRecord(credit) || !isRecord(credit.stageGross) ||
+      !['stage1', 'stage2', 'stage3'].every(key => isFiniteNumber((credit.stageGross as Record<string, unknown>)[key])) ||
+      ![credit.performingReferenceAnnualPd, credit.performingCurrentAnnualPd].every(v => v === null || isFiniteNumber(v)) ||
+      !isFiniteNumber(credit.stage2CureProbationGross) ||
+      !['grossLoanPrincipal', 'workoutStock', 'expectedRecoveries'].every(key => isFiniteNumber(record[key]))) {
+    throw new Error('Invalid ' + label + ' reporting record in browser session');
+  }
+};
+
+const assertSessionShape: (value: unknown, compact: boolean) => asserts value is PlayerSessionState<ReportingState> = (value, compact) => {
   if (!isRecord(value) || typeof value.runId !== 'string' || value.runId.length === 0 ||
       !Number.isSafeInteger(value.revision) || Number(value.revision) < 0 ||
       !Number.isSafeInteger(value.seed) || Number(value.seed) < 0 ||
@@ -353,7 +374,14 @@ const assertPlayerSession: (value: unknown) => asserts value is PlayerSessionSta
   }
   assertBankState(value.openingState, 'opening state');
   assertBankState(value.bankState, 'current state');
-  value.stateHistory.forEach((state, index) => assertBankState(state, `history state ${index}`));
+  if (compact && (!isRecord(value.bankState.loanCohorts) || !isRecord(value.bankState.workoutPipelines) ||
+      !isRecord(value.openingState.loanCohorts) || !isRecord(value.openingState.workoutPipelines))) {
+    throw new Error('Browser save lacks its complete opening or live loan ledgers');
+  }
+  value.stateHistory.forEach((state, index) => {
+    if (compact) assertReportingRecord(state, 'history state ' + index);
+    else assertBankState(state, 'history state ' + index);
+  });
   if (value.stateHistory.length !== value.timeline.length + 1 || value.snapshots.length !== value.stateHistory.length ||
       value.stateHistory[0]?.time.step !== value.openingState.time.step ||
       value.stateHistory[value.stateHistory.length - 1]?.time.step !== value.bankState.time.step) {
@@ -366,6 +394,9 @@ const assertPlayerSession: (value: unknown) => asserts value is PlayerSessionSta
   });
 };
 
+export const assertPlayerSession: (value: unknown) => asserts value is PlayerSessionState = value => assertSessionShape(value, false);
+export const assertBrowserPlayerSession: (value: unknown) => asserts value is BrowserPlayerSession = value => assertSessionShape(value, true);
+
 /** Explicit versioned codec. Date, undefined, array and object values have distinct tags. */
 export const encodePlayerSessionState = (session: PlayerSessionState): string => {
   assertPlayerSession(session);
@@ -376,13 +407,12 @@ export const encodePlayerSessionState = (session: PlayerSessionState): string =>
   });
 };
 
-export const decodePlayerSessionState = (encoded: string): PlayerSessionState => {
-  let envelope: unknown;
-  try {
-    envelope = JSON.parse(encoded);
-  } catch {
-    throw new Error('Player session is not valid JSON');
-  }
+const parseSessionEnvelope = (encoded: string): unknown => {
+  try { return JSON.parse(encoded); }
+  catch { throw new Error('Player session is not valid JSON'); }
+};
+
+const decodeLegacyEnvelope = (envelope: unknown): PlayerSessionState => {
   if (!isRecord(envelope) || envelope.codec !== SESSION_CODEC_ID || ![2, PLAYER_SESSION_CODEC_VERSION].includes(Number(envelope.version)) ||
       !Array.isArray(envelope.payload)) {
     throw new Error('Unsupported player session codec or version');
@@ -390,6 +420,81 @@ export const decodePlayerSessionState = (encoded: string): PlayerSessionState =>
   const decoded = decodeNode(envelope.payload);
   assertPlayerSession(decoded);
   return decoded;
+};
+
+export const decodePlayerSessionState = (encoded: string): PlayerSessionState =>
+  decodeLegacyEnvelope(parseSessionEnvelope(encoded));
+
+const BROWSER_CODEC_ID = 'banksim-browser-session';
+export const BROWSER_SESSION_CODEC_VERSION = 1;
+
+// Ordinary finite numbers, strings, booleans and objects keep their JSON shape.
+// Only arrays and the non-JSON values that matter to the simulation need a tag.
+// This is separate from the canonical evaluation/state-hash codec.
+const encodeCompactNode = (value: unknown, ancestors = new Set<object>()): unknown => {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (value === undefined) return [2];
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error('Browser codec rejects non-finite numbers');
+    return Object.is(value, -0) ? [3] : value;
+  }
+  if (typeof value !== 'object') throw new Error('Browser codec rejects unsupported values');
+  if (value instanceof Date) {
+    if (!Number.isFinite(value.getTime())) throw new Error('Browser codec rejects invalid dates');
+    return [1, value.toISOString()];
+  }
+  if (ancestors.has(value)) throw new Error('Browser codec rejects cyclic values');
+  const prototype = Object.getPrototypeOf(value);
+  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) {
+    throw new Error('Browser codec supports only plain objects, arrays and dates');
+  }
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) return [0, ...value.map(item => encodeCompactNode(item, ancestors))];
+    const record = value as Record<string, unknown>;
+    const encoded: Record<string, unknown> = Object.create(null);
+    for (const key of Object.keys(record)) encoded[key] = encodeCompactNode(record[key], ancestors);
+    return encoded;
+  } finally { ancestors.delete(value); }
+};
+
+const decodeCompactNode = (value: unknown, depth = 0): unknown => {
+  if (depth > 256) throw new Error('Browser save exceeds the supported nesting depth');
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (Array.isArray(value)) {
+    if (value[0] === 0) return value.slice(1).map(item => decodeCompactNode(item, depth + 1));
+    if (value[0] === 1 && value.length === 2 && typeof value[1] === 'string') {
+      const date = new Date(value[1]);
+      if (Number.isFinite(date.getTime()) && date.toISOString() === value[1]) return date;
+    }
+    if (value[0] === 2 && value.length === 1) return undefined;
+    if (value[0] === 3 && value.length === 1) return -0;
+    throw new Error('Invalid browser save value tag');
+  }
+  if (!isRecord(value)) throw new Error('Invalid browser save value');
+  const result: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    Object.defineProperty(result, key, { value: decodeCompactNode(value[key], depth + 1), enumerable: true, writable: true, configurable: true });
+  }
+  return result;
+};
+
+export const encodeBrowserPlayerSessionState = (session: BrowserPlayerSession): string => {
+  assertBrowserPlayerSession(session);
+  return JSON.stringify({ codec: BROWSER_CODEC_ID, version: BROWSER_SESSION_CODEC_VERSION, payload: encodeCompactNode(session) });
+};
+
+/** Both original portable player sessions and the compact browser format are readable. */
+export const decodeBrowserPlayerSessionState = (encoded: string): PlayerSessionState<ReportingState> => {
+  const envelope = parseSessionEnvelope(encoded);
+  if (isRecord(envelope) && envelope.codec === BROWSER_CODEC_ID) {
+    if (envelope.version !== BROWSER_SESSION_CODEC_VERSION) throw new Error('Unsupported browser save version');
+    const session = decodeCompactNode(envelope.payload);
+    assertBrowserPlayerSession(session);
+    return session;
+  }
+  return decodeLegacyEnvelope(envelope);
 };
 
 /** Canonical BankState bytes intentionally exclude run/request/provider metadata. */
@@ -402,3 +507,7 @@ export const canonicalBankStateHash = async (state: BankState): Promise<string> 
   const digest = await cryptoProvider.subtle.digest('SHA-256', bytes);
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 };
+
+/** Lossless JSON value encoding shared with experimental replay saves. */
+export const encodeReplayValue = (value: unknown): string => JSON.stringify(encodeCompactNode(value));
+export const decodeReplayValue = (text: string): unknown => decodeCompactNode(JSON.parse(text));

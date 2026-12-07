@@ -1,0 +1,7 @@
+// Append new entries; never remove an engine while its public saves are supported.
+export const REPLAY_ENGINE_ARCHIVES: Readonly<Record<string, { commit: string; file: string }>> = {
+  'banksim-portable-math-v1': {
+    commit: '110aa4afe8c51ad224b2a5d814e1567abe859f50',
+    file: 'banksim-portable-math-v1.js',
+  },
+};

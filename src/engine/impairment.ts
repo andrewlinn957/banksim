@@ -1,3 +1,4 @@
+import { simulationMath } from './portableMath';
 import { BankState } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
 import { ProductType } from '../domain/enums';
@@ -16,8 +17,8 @@ const projectedRisk = (
   if (!market) return { pdFactor: 1, lgdFactor: 1 };
   // Scenario shocks emerge over six months then fade; macro variables return
   // gradually towards neutral levels. This is a transparent game assumption.
-  const phase = (1 - Math.exp(-month / 6)) * Math.exp(-month / 36);
-  const reversion = 1 - Math.exp(-month / 30);
+  const phase = (1 - simulationMath.exp(-month / 6)) * simulationMath.exp(-month / 36);
+  const reversion = 1 - simulationMath.exp(-month / 30);
   const futureGdp = market.gdpGrowthMoM + (.002 - market.gdpGrowthMoM) * reversion +
     (scenario.gdpGrowthMoMShock ?? 0) * phase;
   const futureUnemployment = market.unemploymentRate + (.045 - market.unemploymentRate) * reversion +
@@ -29,7 +30,7 @@ const projectedRisk = (
   const spreadGap = futureSpread - market.creditSpread;
   const logPd = clamp(10 * unemploymentGap - 20 * gdpGap + 8 * spreadGap, -.9, 1.3);
   const lgdFactor = clamp(1 + 3 * unemploymentGap - 2 * gdpGap + 3 * spreadGap, .7, 1.5);
-  return { pdFactor: Math.exp(logPd), lgdFactor };
+  return { pdFactor: simulationMath.exp(logPd), lgdFactor };
 };
 
 // Forecasts are shared by every cohort in a monthly close. Cache by the
@@ -70,9 +71,9 @@ export const cohortEcl = (c: LoanCohort, config: SimulationConfig, market?: EclM
   const lgd = clamp(c.effectiveLgd ?? c.lgd);
   if (c.stage === 'stage3') {
     const lag = Math.max(1, config.behaviour.creditRiskDynamics?.workoutPipeline?.baseResolutionLagMonths ?? 6);
-    return principal - principal * (1 - lgd) / (1 + r) ** lag;
+    return principal - principal * (1 - lgd) / simulationMath.pow((1 + r), lag);
   }
-  const payment = r > 0 ? principal * r / (1 - (1 + r) ** -term) : principal / term;
+  const payment = r > 0 ? principal * r / (1 - simulationMath.pow((1 + r), -term)) : principal / term;
   const configured = config.behaviour.ifrs9?.eclScenarios;
   const scenarios = configured?.some(s => s.weight > 0) ? configured :
     [{ weight: 1, pdMultiplier: 1, lgdMultiplier: 1 }];
@@ -83,9 +84,9 @@ export const cohortEcl = (c: LoanCohort, config: SimulationConfig, market?: EclM
     for (let month = 1; month <= horizon; month++) {
       const forecast = path?.[month - 1] ?? { pdFactor: 1, lgdFactor: 1 };
       const annualPd = clamp((c.effectiveAnnualPd ?? c.annualPd) * scenario.pdMultiplier * forecast.pdFactor, 0, .999999);
-      const pd = 1 - (1 - annualPd) ** (1 / 12);
+      const pd = 1 - simulationMath.pow((1 - annualPd), (1 / 12));
       const scenarioLgd = clamp(lgd * (scenario.lgdMultiplier ?? 1) * forecast.lgdFactor);
-      loss += survival * pd * exposure * scenarioLgd / (1 + r) ** month;
+      loss += survival * pd * exposure * scenarioLgd / simulationMath.pow((1 + r), month);
       survival *= 1 - pd;
       exposure = Math.max(0, exposure - Math.max(0, payment - exposure * r));
     }
@@ -118,7 +119,7 @@ export const workoutRecoveryEstimator = (state: BankState, config: SimulationCon
 };
 export const workoutPresentValue = (state: BankState, config: SimulationConfig, product: ProductType, bucket: LoanWorkoutBucket, recoveryRate?: number): number =>
   Math.max(0, bucket.defaultedPrincipal) * (recoveryRate ?? workoutRecoveryEstimator(state, config, product)(bucket)) /
-  (1 + Math.max(0, bucket.effectiveInterestRate ?? 0) / 12) ** Math.max(0, bucket.monthsToResolution);
+  simulationMath.pow((1 + Math.max(0, bucket.effectiveInterestRate ?? 0) / 12), Math.max(0, bucket.monthsToResolution));
 
 // Pipeline offers use expected take-up and the resulting loan's ECL.
 // IFRS expected drawdowns are independent of prudential CCFs.

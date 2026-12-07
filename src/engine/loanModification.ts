@@ -1,3 +1,4 @@
+import { simulationMath } from './portableMath';
 import type { LoanCohort } from '../domain/loanCohorts';
 import type { BankState } from '../domain/bankState';
 import type { LoanProductType } from '../products/capabilities';
@@ -18,9 +19,9 @@ export const contractualPresentValue = (
   const coupon = annualCoupon / 12;
   const discount = discountAnnual / 12;
   const cash = coupon < 1e-12 ? principal / months :
-    principal * coupon / (1 - (1 + coupon) ** (-months));
+    principal * coupon / (1 - simulationMath.pow((1 + coupon), (-months)));
   const annuityFactor = discount < 1e-12 ? months :
-    (1 - (1 + discount) ** (-months)) / discount;
+    (1 - simulationMath.pow((1 + discount), (-months))) / discount;
   return cash * annuityFactor;
 };
 
@@ -58,7 +59,7 @@ export const creditAdjustedEffectiveRate = (purchasePrice: number, expectedCashF
     throw new Error('POCI cash flows must be non-negative and finite');
   if (expectedCashFlowsMonthly.every(x => x === 0)) throw new Error('No POCI recoveries expected');
   const presentValue = (r: number) =>
-    expectedCashFlowsMonthly.reduce((sum, v, i) => sum + v / (1 + r) ** (i + 1), 0);
+    expectedCashFlowsMonthly.reduce((sum, v, i) => sum + v / simulationMath.pow((1 + r), (i + 1)), 0);
   let lower = -.95, upper = 1;
   while (presentValue(upper) > purchasePrice && upper < 1e6) upper *= 2;
   if (presentValue(lower) < purchasePrice || presentValue(upper) > purchasePrice)
@@ -89,7 +90,7 @@ export const cumulativePociEclChange = (
     const prior = initialExpectedCashFlows[i], current = revisedExpectedCashFlows[i];
     if (!Number.isFinite(prior) || !Number.isFinite(current) || prior < 0 || current < 0)
       throw new Error('Invalid forecast POCI recoveries');
-    change += (prior - current) / (1 + r) ** (i + 1);
+    change += (prior - current) / simulationMath.pow((1 + r), (i + 1));
   }
   return change;
 };
@@ -120,7 +121,7 @@ export const applyLoanModification = (
     const contractualMonthlyPayment = newAnnualCoupon === 0
       ? cohort.outstandingPrincipal / newRemainingMonths :
         cohort.outstandingPrincipal * (newAnnualCoupon / 12) /
-        (1 - (1 + newAnnualCoupon / 12) ** -newRemainingMonths);
+        (1 - simulationMath.pow((1 + newAnnualCoupon / 12), -newRemainingMonths));
     cohort.postModificationEffectiveRate = creditAdjustedEffectiveRate(
       cohort.outstandingPrincipal + (cohort.modificationAdjustment ?? 0),
       Array.from({ length: newRemainingMonths }, () => contractualMonthlyPayment),
