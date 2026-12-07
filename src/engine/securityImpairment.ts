@@ -1,3 +1,4 @@
+import { simulationMath } from './portableMath';
 import { BankState } from '../domain/bankState';
 import { BalanceSheetItem } from '../domain/balanceSheet';
 import { SimulationConfig } from '../domain/config';
@@ -12,9 +13,9 @@ export const securityEcl = (item: BalanceSheetItem, config: SimulationConfig) =>
   const weights=scenarios.reduce((s,x)=>s+Math.max(0,x.weight),0);
   if(weights<=0)return 0;
   return scenarios.reduce((sum,x)=>{
-    const pd=1-(1-Math.min(1,Math.max(0,(p?.baseDefaultRate ?? 0)*x.pdMultiplier)))**(1/12);
+    const pd=1-simulationMath.pow((1-Math.min(1,Math.max(0,(p?.baseDefaultRate ?? 0)*x.pdMultiplier))), (1/12));
     let survival=1,loss=0;
-    for(let month=1;month<=12;month++){loss+=gross*survival*pd*(p?.lossGivenDefault ?? 0)/(1+Math.max(0,item.interestRate)/12)**month;survival*=1-pd;}
+    for(let month=1;month<=12;month++){loss+=gross*survival*pd*(p?.lossGivenDefault ?? 0)/simulationMath.pow((1+Math.max(0,item.interestRate)/12), month);survival*=1-pd;}
     return sum+loss*Math.max(0,x.weight)/weights;
   },0);
 };

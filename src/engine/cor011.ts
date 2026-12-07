@@ -1,3 +1,4 @@
+import { simulationMath } from './portableMath';
 import { BankState } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
 import { BalanceSheetSide } from '../domain/enums';
@@ -38,7 +39,7 @@ export const stableRetailDepositShare = (state: BankState): number =>
 export const contractualMonthlyPayment = (principal: number, annualRate: number, months: number): number => {
   const r = Math.max(0, annualRate) / 12;
   const n = Math.max(1, months);
-  return r > 0 ? (principal * r) / (1 - (1 + r) ** -n) : principal / n;
+  return r > 0 ? (principal * r) / (1 - simulationMath.pow((1 + r), -n)) : principal / n;
 };
 
 const hqlaContribution = (

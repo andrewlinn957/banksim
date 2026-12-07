@@ -1,3 +1,4 @@
+import { simulationMath } from './portableMath';
 import { recogniseSecurityImpairment } from './securityImpairment';
 import { hedgeFairValue, syncHedgeBalances, revalueHedges } from './hedgeValuation';
 import { commitmentEcl } from './impairment';
@@ -1373,7 +1374,7 @@ export const stepFundingLadders = (
       rolloverAccessMin,
       1
     );
-    const cliffMultiplier = 1 / (1 + Math.exp(accessCliffSlope * (confidenceStress - accessCliffMidpoint)));
+    const cliffMultiplier = 1 / (1 + simulationMath.exp(accessCliffSlope * (confidenceStress - accessCliffMidpoint)));
     const accessFloor = rolloverAccessMin * accessFloorMultiplier;
     const confidenceAdjustedAccess =
       (preCliffAccess * cliffMultiplier + accessFloor * (1 - cliffMultiplier)) * confidenceImpact.accessMultiplier;
@@ -2490,8 +2491,8 @@ export const updateSharePrice = (
   const epsSmoothing = clamp(model.epsSmoothingMonthly, 0, 1);
   const meanReversion = clamp(model.meanReversionSpeedMonthly, 0, 1);
   const maxMonthlyMove = clamp(model.maxMonthlyMove ?? 0.18, 0.02, 0.6);
-  const epsAlpha = 1 - Math.pow(1 - epsSmoothing, months);
-  const kappa = 1 - Math.pow(1 - meanReversion, months);
+  const epsAlpha = 1 - simulationMath.pow(1 - epsSmoothing, months);
+  const kappa = 1 - simulationMath.pow(1 - meanReversion, months);
 
   const shares = Math.max(1, state.equityMarket.sharesOutstanding);
   const commonEquity = getCommonEquity(state);
@@ -2525,8 +2526,8 @@ export const updateSharePrice = (
   const trailingWeightedAverageShares = earningsHistory.reduce((sum, observation) => sum + observation.shares * observation.months, 0) / trailingEarningsMonths;
   const trailingEps = trailingEarningsMonths >= MONTHS_IN_YEAR ? trailingCommonIncome / trailingWeightedAverageShares : null;
   const meanAnnualisedEps = earningsHistory.reduce((sum, observation) => sum + observation.commonIncome * MONTHS_IN_YEAR / observation.shares, 0) / trailingEarningsMonths;
-  const variance = earningsHistory.reduce((sum, observation) => sum + observation.months * Math.pow(observation.commonIncome * MONTHS_IN_YEAR / (observation.shares * observation.months) - meanAnnualisedEps, 2), 0) / trailingEarningsMonths;
-  const earningsVolatility = Math.sqrt(variance) / Math.max(model.epsFloor, Math.abs(meanAnnualisedEps));
+  const variance = earningsHistory.reduce((sum, observation) => sum + observation.months * simulationMath.pow(observation.commonIncome * MONTHS_IN_YEAR / (observation.shares * observation.months) - meanAnnualisedEps, 2), 0) / trailingEarningsMonths;
+  const earningsVolatility = simulationMath.sqrt(variance) / Math.max(model.epsFloor, Math.abs(meanAnnualisedEps));
   const earningsDownsideSurprise = Math.max(0, epsTtmOpening - annualisedEps) / Math.max(model.epsFloor, Math.abs(epsTtmOpening));
   const earningsUncertainty = earningsVolatility + earningsDownsideSurprise;
   const earningsPersistence = 1 / (1 + (model.abnormalEarningsPersistenceSensitivity ?? 1) * earningsUncertainty);
@@ -2568,12 +2569,12 @@ export const updateSharePrice = (
   const normalizedScore = rawScore / weightDenom;
 
   const peMultiple = clamp(
-    model.peNeutral * Math.exp(model.peScoreSensitivity * normalizedScore),
+    model.peNeutral * simulationMath.exp(model.peScoreSensitivity * normalizedScore),
     model.peMin,
     model.peMax
   );
   const pbMultiple = clamp(
-    model.pbNeutral * Math.exp((model.pbScoreSensitivity ?? model.peScoreSensitivity) * normalizedScore),
+    model.pbNeutral * simulationMath.exp((model.pbScoreSensitivity ?? model.peScoreSensitivity) * normalizedScore),
     model.pbMin ?? 0.2,
     model.pbMax ?? 1.8
   );
@@ -2614,9 +2615,9 @@ export const updateSharePrice = (
   const prevPrice = Math.max(model.priceFloor, state.equityMarket.sharePrice);
   const unconstrainedPrice = Math.max(
     model.priceFloor,
-    prevPrice * Math.exp(kappa * Math.log(Math.max(model.priceFloor, fairPrice) / prevPrice))
+    prevPrice * simulationMath.exp(kappa * simulationMath.log(Math.max(model.priceFloor, fairPrice) / prevPrice))
   );
-  const moveLimit = Math.pow(1 + maxMonthlyMove, months);
+  const moveLimit = simulationMath.pow(1 + maxMonthlyMove, months);
   const sharePrice = Math.max(
     model.priceFloor,
     clamp(unconstrainedPrice, prevPrice / moveLimit, prevPrice * moveLimit)

@@ -1,3 +1,4 @@
+import { simulationMath } from './portableMath';
 import { cohortEcl, workoutRecoveryEstimator, workoutPresentValue } from './impairment';
 import { pociBalances, stepPociAssets } from './poci';
 import { serviceBorrowerLoan } from './borrowerServicing';
@@ -154,7 +155,7 @@ export const createSeededRng = (seed: number): SeededRng => {
     // Avoid `log(0)` which would be `-Infinity`.
     while (u1 <= 0) u1 = uniform();
     const u2 = uniform();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    return simulationMath.sqrt(-2 * simulationMath.log(u1)) * simulationMath.cos(2 * Math.PI * u2);
   };
 
   return {
@@ -208,8 +209,8 @@ export const inferOriginalPrincipalFromOutstanding = (
   }
 
   // With interest, use amortisation factors. `powN` and `powK` are (1+r)^n and (1+r)^k.
-  const powN = Math.pow(1 + r, n);
-  const powK = Math.pow(1 + r, k);
+  const powN = simulationMath.pow(1 + r, n);
+  const powK = simulationMath.pow(1 + r, k);
   const denom = powN - powK;
   if (!Number.isFinite(powN) || !Number.isFinite(powK) || !Number.isFinite(denom) || denom <= 0) {
     throw new Error('Failed to infer original principal (invalid amortisation factors)');
@@ -489,14 +490,14 @@ const monthlyPayment = (outstandingPrincipal: number, annualRate: number, remain
   if (remainingMonths <= 0) return outstandingPrincipal;
   const r = annualRate / MONTHS_IN_YEAR;
   if (Math.abs(r) < 1e-12) return outstandingPrincipal / remainingMonths;
-  const denom = 1 - Math.pow(1 + r, -remainingMonths);
+  const denom = 1 - simulationMath.pow(1 + r, -remainingMonths);
   if (!Number.isFinite(denom) || Math.abs(denom) < 1e-12) return outstandingPrincipal;
   return (outstandingPrincipal * r) / denom;
 };
 
 /** Lifetime default risk over the same remaining contractual period. */
 export const remainingLifetimeDefaultRisk = (annualPd: number, monthsRemaining: number): number =>
-  1 - (1 - clamp(annualPd, 0, .999999)) ** (Math.max(1, monthsRemaining) / 12);
+  1 - simulationMath.pow((1 - clamp(annualPd, 0, .999999)), (Math.max(1, monthsRemaining) / 12));
 
 /**
  * Move the affordability index toward a bounded stress target.
@@ -1210,7 +1211,7 @@ export const stepLoanCohorts = (args: {
         cohort.effectiveLgd = clamp(cohort.lgd * args.lgdMultiplier, 0, 1);
         cohort.stage = updateCohortStage(cohort, config);
 
-        const pdMonth = 1 - Math.pow(1 - annualPd, 1 / MONTHS_IN_YEAR);
+        const pdMonth = 1 - simulationMath.pow(1 - annualPd, 1 / MONTHS_IN_YEAR);
         const arrearsFlow = cohort.borrowerId
           ? { arrearsDefault: 0, directDefaultShare: 0, newArrears: 0 }
           : advanceCohortArrears(cohort, annualPd, config);
@@ -1399,8 +1400,8 @@ const outstandingFactorAtAgeMonths = (annualInterestRate: number, termMonths: nu
     return clamp((n - k) / n, 0, 1);
   }
 
-  const powN = Math.pow(1 + r, n);
-  const powK = Math.pow(1 + r, k);
+  const powN = simulationMath.pow(1 + r, n);
+  const powK = simulationMath.pow(1 + r, k);
   const denom = powN - 1;
   if (!Number.isFinite(powN) || !Number.isFinite(powK) || !Number.isFinite(denom) || Math.abs(denom) < 1e-12) {
     return clamp((n - k) / n, 0, 1);
@@ -1499,7 +1500,7 @@ export const generateSeasonedLoanCohorts = (args: {
 
   let weights = Array.from({ length: buckets }, (_, k) => {
     const base = outstandingFactorAtAgeMonths(baseCoupon, buckets, k);
-    const noise = Math.exp(rng.normal() * noiseSd);
+    const noise = simulationMath.exp(rng.normal() * noiseSd);
     return Math.max(0, base * noise);
   });
 
@@ -1565,8 +1566,8 @@ export const generateSeasonedLoanCohorts = (args: {
     // Seed a reproducible risk distribution, then apply the same PD/SICR rule as at monthly close.
     const affordabilityConfig = getAffordabilityConfig(args.config, args.productType);
     const seasoning = Math.min(1, ageMonths / Math.max(1, args.config.behaviour.ifrs9?.initialAffordabilitySeasoningMonths ?? 12));
-    const logSd = Math.max(0, args.config.behaviour.ifrs9?.initialAffordabilityLogSd ?? 0.45) * Math.sqrt(seasoning);
-    const affordabilityIndex = clamp(Math.exp(rng.normal() * logSd - logSd * logSd / 2), affordabilityConfig.minIndex, affordabilityConfig.maxIndex);
+    const logSd = Math.max(0, args.config.behaviour.ifrs9?.initialAffordabilityLogSd ?? 0.45) * simulationMath.sqrt(seasoning);
+    const affordabilityIndex = clamp(simulationMath.exp(rng.normal() * logSd - logSd * logSd / 2), affordabilityConfig.minIndex, affordabilityConfig.maxIndex);
     const effectiveAnnualPd = clamp(annualPd * clamp(1 + (affordabilityIndex - 1) * affordabilityConfig.pdStressSlope, 0.55, 4), 0, 0.999999);
 
     const cohort: LoanCohort = {

@@ -1,3 +1,4 @@
+import { simulationMath } from './portableMath';
 import { BankState, InterestRateHedge } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
 import { AssetProductType as A, LiabilityProductType as L, MaturityBucket } from '../domain/enums';
@@ -8,7 +9,7 @@ import { createPosition } from '../products/factory';
 export const hedgeFairValue = (hedge: InterestRateHedge, floatingRate: number): number => {
   const rate = Math.max(-.99, floatingRate), r = rate / 12;
   const n = Math.max(0, hedge.monthsRemaining);
-  const annuity = Math.abs(r) < 1e-10 ? n : (1 - (1 + r) ** -n) / r;
+  const annuity = Math.abs(r) < 1e-10 ? n : (1 - simulationMath.pow((1 + r), -n)) / r;
   const sign = hedge.direction === 'payFixedReceiveFloat' ? 1 : -1;
   return sign * hedge.notional * (rate - hedge.fixedRate) / 12 * annuity;
 };
@@ -38,10 +39,10 @@ export const revalueHedges = (state: BankState, config: SimulationConfig) => {
 export const hedgeExposures = (state: BankState) => state.financial.hedges.reduce((sum,h) => {
   const maturity=Math.max(0,h.monthsRemaining/12);
   if(maturity===0)return sum;
-  const adjustedNotional=Math.max(0,h.notional)*(1-Math.exp(-.05*maturity))/.05;
-  const addOn=adjustedNotional*.005*Math.sqrt(Math.min(1,Math.max(10/250,maturity)));
+  const adjustedNotional=Math.max(0,h.notional)*(1-simulationMath.exp(-.05*maturity))/.05;
+  const addOn=adjustedNotional*.005*simulationMath.sqrt(Math.min(1,Math.max(10/250,maturity)));
   const value=h.fairValue ?? hedgeFairValue(h,state.market.riskFreeShort);
   const replacement=Math.max(0,value);
-  const multiplier=addOn>0?Math.min(1,.05+.95*Math.exp(Math.min(0,value/(1.9*addOn)))):1;
+  const multiplier=addOn>0?Math.min(1,.05+.95*simulationMath.exp(Math.min(0,value/(1.9*addOn)))):1;
   return {credit:sum.credit+1.4*(replacement+multiplier*addOn),leverage:sum.leverage+1.4*(replacement+addOn)};
 },{credit:0,leverage:0});

@@ -1,3 +1,4 @@
+import { simulationMath } from './portableMath';
 import { BankState } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
 import { BalanceSheetSide, MaturityBucket, ProductType } from '../domain/enums';
@@ -178,7 +179,7 @@ export const centralBankExclusion = (s: BankState) => {
 export const contractualLoanPayment = (principal: number, annualRate: number, months: number) => {
   const r = Math.max(0, annualRate) / 12;
   const n = Math.max(1, months);
-  return r > 0 ? (principal * r) / (1 - (1 + r) ** -n) : principal / n;
+  return r > 0 ? (principal * r) / (1 - simulationMath.pow((1 + r), -n)) : principal / n;
 };
 
 const derivativeCashFlows = (s: BankState, c: SimulationConfig) => {
