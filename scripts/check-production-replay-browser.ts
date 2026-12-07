@@ -103,11 +103,12 @@ try {
     await page.getByRole('button', { name: 'New game', exact: true }).click();
     await page.getByLabel('Advance time').selectOption('month');
     await page.getByRole('button', { name: '▶ Run', exact: true }).click();
+    // Editing a policy pauses the clock; allow the first close to finish first.
+    await page.locator('.post-close-links').waitFor({ state: 'visible', timeout: 30000 });
     await page.getByRole('navigation', { name: 'Bank areas' }).getByRole('button', { name: 'Deposits', exact: true }).click();
     await page.getByRole('region', { name: 'Retail current accounts' }).locator('input').fill('2.35');
     if (await page.locator('.settings-menu').getAttribute('open') === null) await page.getByText('Settings', { exact: true }).click();
-    await page.waitForFunction(() => document.querySelector('[aria-label="Browser autosave"]')?.textContent?.startsWith('Game autosaved in this browser. Last committed: month 1 ('));
-    const fresh = await storedReplay(page);
+    const fresh = await confirmSaved(page, 1);
     assert(fresh.replay && fresh.size < 8192, JSON.stringify(fresh));
     await page.route('**/api/public-saves/v1/saves', async route => {
       portable = route.request().postDataBuffer() ?? undefined;
