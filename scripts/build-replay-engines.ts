@@ -5,11 +5,7 @@ import { resolve, relative, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { REPLAY_ENGINE_ARCHIVES } from '../src/application/replayEngineArchives';
-import { REPLAY_ENGINE_VERSION, createReplaySave } from '../src/application/replaySavePrototype';
-import { prepareScenarioSession } from '../src/application/scenarioSession';
-import { SimulationController } from '../src/application/simulationController';
-import { createPlayerSessionState, closePlayerSessionMonth } from '../src/application/playerSession';
-import { canonicalBankStateHash } from '../src/application/sessionCodec';
+import { PUBLIC_REPLAY_ENGINE_VERSION as REPLAY_ENGINE_VERSION } from '../src/application/replaySavePrototype';
 import assert from 'node:assert/strict';
 
 const root = process.cwd();
@@ -24,9 +20,10 @@ for (const [version, archive] of Object.entries(REPLAY_ENGINE_ARCHIVES)) {
     execFileSync('tar', ['-xf', '-', '-C', temp], { input: tar });
     const outfile = join(output, archive.file);
     const result = await build({
-      absWorkingDir: temp, entryPoints: ['src/application/replaySavePrototype.ts'],
+      absWorkingDir: temp, entryPoints: ['src/application/replayArchiveEntry.ts'],
       bundle: true, platform: 'browser', format: 'esm', target: 'es2022',
       nodePaths: [resolve(root, 'node_modules')], outfile, metafile: true, minify: true,
+      define: { __BANKSIM_PORTABLE_MATH__: 'true' },
     });
     if (version === REPLAY_ENGINE_VERSION) {
       // The live writer and archived reader must share the exact simulation and
@@ -41,6 +38,7 @@ for (const [version, archive] of Object.entries(REPLAY_ENGINE_ARCHIVES)) {
       const archived = await import(pathToFileURL(outfile).href);
       assert.equal(archived.REPLAY_ENGINE_VERSION, version);
       // Exercise the actual shipped archive, rather than the development import.
+      const { prepareScenarioSession, SimulationController, createPlayerSessionState, closePlayerSessionMonth, canonicalBankStateHash, createReplaySave } = archived;
       const prepared = prepareScenarioSession(null, { seed: 123456789, startDate: '2025-12-31T00:00:00.000Z' });
       const controller = new SimulationController(prepared.config);
       const initial = createPlayerSessionState({ prepared, controller, scenarioId: null, runId: 'archive-smoke' });

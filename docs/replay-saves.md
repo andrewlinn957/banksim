@@ -13,3 +13,7 @@ When modifying those dependencies, change the engine ID in the replay implementa
 The archive is loaded from the current site's trusted static assets, never a URL supplied by a save. No server change is needed. The public save service stores opaque gzip bytes with its existing limits and expiry.
 
 Cold restoration replays the simulation in a worker. No persistent checkpoint is kept for the ordinary replay path, to keep browser storage small; incompatible sessions use the existing incremental snapshot storage. Real mobile-device performance still needs measurement.
+
+## Portable numerical runtime
+
+Public builds use the checked-in AssemblyScript 0.28.20 NativeMath WebAssembly module in `src/engine/portableMath.ts` for exponentiation and transcendental functions. It has no host math imports; the same bytes execute in Chromium, Firefox, WebKit and archived replay engines. The source wrapper is `scripts/portable-math.as.ts`; regenerate with `npm exec --yes --package assemblyscript@0.28.20 -- asc scripts/portable-math.as.ts --runtime stub --optimize --noAssert --outFile /tmp/banksim-portable-math.wasm`. The embedded binary is pinned as part of the engine version. The financial formulae and PRNG algorithms are unchanged; last-bit rounding can differ from native Math. The private evaluation/server engine retains native maths and its existing state hashes. Existing public games that cannot be reconstructed under portable maths keep lossless snapshot saves. See `docs/assemblyscript-LICENSE.txt`.

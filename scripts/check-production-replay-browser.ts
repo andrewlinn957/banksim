@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+import { REPLAY_ENGINE_ARCHIVES } from '../src/application/replayEngineArchives';
+import { PUBLIC_REPLAY_ENGINE_VERSION } from '../src/application/replaySavePrototype';
 import { chromium, firefox, webkit, type Page } from '@playwright/test';
 import { prepareScenarioSession } from '../src/application/scenarioSession';
 import { SimulationController } from '../src/application/simulationController';
@@ -63,7 +67,7 @@ async function storedReplay(page: Page) {
   }));
 }
 async function confirmSaved(page: Page, month: number, requireReplay = true) {
-  await page.getByText('Settings', { exact: true }).click({ timeout: 120000 });
+  if (await page.locator('.settings-menu').getAttribute('open', {timeout:120000}) === null) await page.getByText('Settings', { exact: true }).click({ timeout: 120000 });
   await page.getByRole('status', { name: 'Browser autosave' }).waitFor({ state: 'visible' });
   await page.waitForFunction(month => {
     const text = document.querySelector('[aria-label="Browser autosave"]')?.textContent;
@@ -101,7 +105,7 @@ try {
     await page.getByRole('button', { name: '▶ Run', exact: true }).click();
     await page.getByRole('navigation', { name: 'Bank areas' }).getByRole('button', { name: 'Deposits', exact: true }).click();
     await page.getByRole('region', { name: 'Retail current accounts' }).locator('input').fill('2.35');
-    if (!(await page.locator('.settings-menu').getAttribute('open'))) await page.getByText('Settings', { exact: true }).click();
+    if (await page.locator('.settings-menu').getAttribute('open') === null) await page.getByText('Settings', { exact: true }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Browser autosave"]')?.textContent?.startsWith('Game autosaved in this browser. Last committed: month 1 ('));
     const fresh = await storedReplay(page);
     assert(fresh.replay && fresh.size < 8192, JSON.stringify(fresh));
@@ -118,18 +122,22 @@ try {
     await confirmSaved(page, 1);
   } finally { await legacyBrowser.close(); }
 
-  let session = compactBrowserSession(initial);
-  const hashes = [await canonicalBankStateHash(session.bankState)];
+  const archive = await import(pathToFileURL(resolve('dist/replay-engines', REPLAY_ENGINE_ARCHIVES[PUBLIC_REPLAY_ENGINE_VERSION].file)).href);
+  const publicPrepared = archive.prepareScenarioSession(null, { seed: 123456789, startDate: '2025-12-31T00:00:00.000Z' });
+  const publicController = new archive.SimulationController(publicPrepared.config);
+  let session = archive.compactBrowserSession(archive.createPlayerSessionState({ prepared: publicPrepared, controller: publicController, scenarioId: null, runId: 'portable-120-month', safetyPause: false }));
+  const hashes = [await archive.canonicalBankStateHash(session.bankState)];
   const sparse: SparseMonth[] = [];
   for (let i = 0; i < 120; i++) {
     const before = i % 24 === 12 ? { ...session, actionForm: { ...session.actionForm, mortgageRate: 'spread:10' } } : session;
-    const close = closePlayerSessionMonth(before, controller);
+    const close = archive.closePlayerSessionMonth(before, publicController);
     assert(close.accepted);
-    sparse.push(captureSparseMonth(session, before));
-    session = compactBrowserSession(close.session);
-    hashes.push(await canonicalBankStateHash(session.bankState));
+    sparse.push(archive.captureSparseMonth(session, before));
+    session = archive.compactBrowserSession(close.session);
+    hashes.push(await archive.canonicalBankStateHash(session.bankState));
   }
-  const bytes = await compressReplaySave(await createReplaySave(session, hashes, sparse));
+  const bytes = await archive.compressReplaySave(await archive.createReplaySave(session, hashes, sparse));
+  console.log('ARCHIVED_PORTABLE_BYTES ' + bytes.byteLength);
   const results: unknown[] = [];
   for (const [name, type] of [['chromium', chromium], ['firefox', firefox], ['webkit', webkit]] as const) {
     const browser = await type.launch();
