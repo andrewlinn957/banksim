@@ -103,8 +103,9 @@ try {
     await page.getByRole('button', { name: 'New game', exact: true }).click();
     await page.getByLabel('Advance time').selectOption('month');
     await page.getByRole('button', { name: '▶ Run', exact: true }).click();
-    // Editing a policy pauses the clock; allow the first close to finish first.
-    await page.locator('.post-close-links').waitFor({ state: 'visible', timeout: 30000 });
+    // A department view hides the Boardroom post-close links. Wait for the
+    // actual committed month before editing a policy (which pauses the clock).
+    await confirmSaved(page, 1);
     await page.getByRole('navigation', { name: 'Bank areas' }).getByRole('button', { name: 'Deposits', exact: true }).click();
     await page.getByRole('region', { name: 'Retail current accounts' }).locator('input').fill('2.35');
     if (await page.locator('.settings-menu').getAttribute('open') === null) await page.getByText('Settings', { exact: true }).click();
