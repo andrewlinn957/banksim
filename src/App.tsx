@@ -1,3 +1,5 @@
+import type { MonthlyReportingRecord } from './domain/monthlyReportingRecord';
+import { createMonthlyReportingRecord } from './presentation/monthlyReporting';
 import DepartmentOffice from './components/DepartmentOffice';
 import RiskAppetiteEditor, { RiskAppetite } from './components/RiskAppetiteEditor';
 import PerformanceReport from './components/PerformanceReport';
@@ -51,7 +53,7 @@ import { loanCarryingAmounts } from './products/loanBalances';
 import { capitalReconciliation } from './engine/capitalReconciliation';
 import { creditStageDiagnostics } from './engine/creditStageDiagnostics';
 import { buildPlayerRunExtract } from './application/playerExport';
-import { closePlayerSessionMonth, type PlayerSessionState } from './application/playerSession';
+import { closePlayerSessionMonth, type BrowserPlayerSession } from './application/playerSession';
 import { cancelPlayerSessionTransaction, queuePlayerSessionTransaction } from './application/playerSessionCommands';
 import { summarizeQueuedPlayerTransactions, type QueuedPlayerTransaction, type PlayerTransactionKind } from './application/playerTransactions';
 import { monthsForPlayerAdvance } from './application/playerTime';
@@ -63,14 +65,15 @@ let fallbackRunIdSequence = 0;
 const createBrowserRunId = (): string => `browser-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${++fallbackRunIdSequence}`}`;
 
 
-const App = ({ initialSession, onRestore }: { initialSession?: PlayerSessionState; onRestore?: (session: PlayerSessionState) => void } = {}) => {
+const App = ({ initialSession, onRestore }: { initialSession?: BrowserPlayerSession; onRestore?: (session: BrowserPlayerSession) => void } = {}) => {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [simConfig, setSimConfig] = useState<SimulationConfig>(initialSession?.config ?? baseConfig);
   const controller = useMemo(() => new SimulationController(simConfig), [simConfig]);
   const [pendingRiskAppetite, setPendingRiskAppetite] = useState<RiskAppetite|null|undefined>(initialSession?.pendingRiskAppetite);
   const [bankState, setBankState] = useState<BankState>(initialSession?.bankState ?? initialState);
   const [browserRunId, setBrowserRunId] = useState(() => initialSession?.runId ?? createBrowserRunId());
-  const [stateHistory, setStateHistory] = useState<BankState[]>(initialSession?.stateHistory ?? [initialState]);
+  const [openingState, setOpeningState] = useState<BankState>(initialSession?.openingState ?? initialState);
+  const [stateHistory, setStateHistory] = useState<MonthlyReportingRecord[]>(() => initialSession?.stateHistory ?? [createMonthlyReportingRecord(initialState)]);
   const [eventLog, setEventLog] = useState<SimulationEvent[]>(initialSession?.eventLog ?? []);
   const [actionForm, setActionForm] = useState<ActionFormState>(() => initialSession?.actionForm ?? createActionFormState(initialState, baseConfig));
   const [queuedTransactions, setQueuedTransactions] = useState<QueuedPlayerTransaction[]>(initialSession?.queuedTransactions ?? []);
@@ -118,7 +121,7 @@ const App = ({ initialSession, onRestore }: { initialSession?: PlayerSessionStat
   const draftTransactions = buildDraftTransactionLabels(actionForm);
   const runSession = useRunSession(controller, initialSession?.openingState ?? initialState, initialSession);
   const { savedRuns, currentTimeline, currentSnapshots } = runSession;
-  const currentPlayerSession = useMemo<PlayerSessionState>(() => ({
+  const currentPlayerSession = useMemo<BrowserPlayerSession>(() => ({
     runId: browserRunId,
     revision: sessionRevision,
     seed: sessionSeed,
@@ -126,7 +129,7 @@ const App = ({ initialSession, onRestore }: { initialSession?: PlayerSessionStat
     scenarioId: activeScenarioId,
     scenarioDefinition,
     config: simConfig,
-    openingState: stateHistory[0],
+    openingState,
     bankState,
     stateHistory,
     eventLog,
@@ -141,7 +144,7 @@ const App = ({ initialSession, onRestore }: { initialSession?: PlayerSessionStat
     safetyPause,
     safetyPauseDisableArmed: false,
     status: bankState.status.hasFailed ? 'bank_failure' : 'active',
-  }), [browserRunId, sessionRevision, sessionSeed, activeScenarioId, scenarioDefinition, simConfig, stateHistory, bankState, eventLog, lastAttribution, actionForm, capitalMarketsDraftArea, queuedTransactions, nextTransactionId, pendingRiskAppetite, currentTimeline, currentSnapshots, safetyPause]);
+  }), [browserRunId, sessionRevision, sessionSeed, activeScenarioId, scenarioDefinition, simConfig, openingState, stateHistory, bankState, eventLog, lastAttribution, actionForm, capitalMarketsDraftArea, queuedTransactions, nextTransactionId, pendingRiskAppetite, currentTimeline, currentSnapshots, safetyPause]);
   const autosave = useBrowserAutosave(currentPlayerSession);
   const openSaveDialog = (mode: 'save' | 'load') => { pauseClock(); setSaveDialog(mode); };
   const threeYearPlanEnabled = Boolean(bankState.threeYearPlan?.enabled);
@@ -150,7 +153,7 @@ const App = ({ initialSession, onRestore }: { initialSession?: PlayerSessionStat
     if (!canToggleThreeYearPlan) return;
     const nextConfig: SimulationConfig = { ...simConfig, featureFlags: { ...(simConfig.featureFlags ?? {}), threeYearPlan: enabled } };
     const nextState: BankState = { ...bankState, threeYearPlan: enabled ? createDefaultThreeYearPlan(bankState) : undefined };
-    setSimConfig(nextConfig); setBankState(nextState); setStateHistory([nextState]); setBrowserRunId(createBrowserRunId());
+    setSimConfig(nextConfig); setBankState(nextState); setOpeningState(nextState); setStateHistory([createMonthlyReportingRecord(nextState)]); setBrowserRunId(createBrowserRunId());
     setQueuedTransactions([]); setNextTransactionId(1); setActionForm((current) => clearOneOffTransactions(current)); setSessionRevision(0); runSession.reset(nextState);
   };
 
@@ -250,7 +253,7 @@ const App = ({ initialSession, onRestore }: { initialSession?: PlayerSessionStat
     setNextTransactionId(session.nextTransactionId);
     setSessionRevision(session.revision);
     setBankState(session.bankState);
-    setStateHistory(session.stateHistory);
+    setStateHistory(session.stateHistory.map(createMonthlyReportingRecord));
     setEventLog(session.eventLog);
     setLastAttribution(close.attribution);
     setHighlightedEventIds([]);
@@ -293,7 +296,7 @@ const App = ({ initialSession, onRestore }: { initialSession?: PlayerSessionStat
     const record = runSession.saveCurrent({
       runId: browserRunId,
       scenarioId: activeScenarioId,
-      initialState: stateHistory[0],
+      initialState: openingState,
       finalState: bankState,
     });
     if (!record) return;
@@ -345,7 +348,8 @@ const App = ({ initialSession, onRestore }: { initialSession?: PlayerSessionStat
     setNextTransactionId(1);
     setSessionRevision(0);
     setBankState(scenarioState);
-    setStateHistory([scenarioState]);
+    setOpeningState(scenarioState);
+    setStateHistory([createMonthlyReportingRecord(scenarioState)]);
     setEventLog([]);
     setLastAttribution(null);
     setHighlightedEventIds([]);

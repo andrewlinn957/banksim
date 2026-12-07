@@ -1,3 +1,5 @@
+import type { BankState } from '../domain/bankState';
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import type { PlayerSessionState } from './playerSession';
 import {
   PLAYER_CONTROL_REGISTRY,
@@ -21,9 +23,9 @@ import {
   type PlayerTransactionKind,
 } from './playerTransactions';
 
-export type PlayerDraftResult =
-  | { accepted: true; session: PlayerSessionState }
-  | { accepted: false; session: PlayerSessionState; issues: PlayerControlIssue[] };
+export type PlayerDraftResult<H extends ReportingState = BankState> =
+  | { accepted: true; session: PlayerSessionState<H> }
+  | { accepted: false; session: PlayerSessionState<H>; issues: PlayerControlIssue[] };
 
 type ScalarDraftValue = number | string;
 
@@ -45,13 +47,13 @@ export interface PlayerTransactionDraftUpdates {
   }>;
 }
 
-const failure = (session: PlayerSessionState, field: string, message: string): PlayerDraftResult => ({
+const failure = <H extends ReportingState>(session: PlayerSessionState<H>, field: string, message: string): PlayerDraftResult<H> => ({
   accepted: false,
   session,
   issues: [{ field, message }],
 });
 
-const isActive = (session: PlayerSessionState): boolean => session.status === 'active' && !session.bankState.status.hasFailed;
+const isActive = (session: PlayerSessionState<ReportingState>): boolean => session.status === 'active' && !session.bankState.status.hasFailed;
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fieldValue = (value: ScalarDraftValue): string => String(value);
 
@@ -77,7 +79,7 @@ const ALLOWED_DRAFT_KEYS: Record<keyof PlayerTransactionDraftUpdates, readonly s
 };
 
 const applyDraftUpdates = (
-  current: PlayerSessionState,
+  current: PlayerSessionState<ReportingState>,
   drafts: PlayerTransactionDraftUpdates,
 ): { patch: Partial<ActionFormState>; capitalMarketsDraftArea: PlayerSessionState['capitalMarketsDraftArea']; issues: PlayerControlIssue[] } => {
   const patch: Partial<ActionFormState> = {};
@@ -215,11 +217,11 @@ const applyDraftUpdates = (
 };
 
 /** Apply registered standing controls and optional GUI-shaped transaction draft fields. */
-export const updatePlayerSessionDecisions = (
-  current: PlayerSessionState,
+export const updatePlayerSessionDecisions = <H extends ReportingState>(
+  current: PlayerSessionState<H>,
   controls: Record<string, number | string>,
   drafts: PlayerTransactionDraftUpdates = {},
-): PlayerDraftResult => {
+): PlayerDraftResult<H> => {
   if (!isActive(current)) return failure(current, 'status', 'Run is not active');
   const patch: Partial<ActionFormState> = {};
   const issues: PlayerControlIssue[] = [];
@@ -289,10 +291,10 @@ export const updatePlayerSessionDecisions = (
 };
 
 /** Submit the current validated GUI ticket into the next-close queue. */
-export const queuePlayerSessionTransaction = (
-  current: PlayerSessionState,
+export const queuePlayerSessionTransaction = <H extends ReportingState>(
+  current: PlayerSessionState<H>,
   kind: PlayerTransactionKind,
-): PlayerDraftResult => {
+): PlayerDraftResult<H> => {
   if (!isActive(current)) return failure(current, 'status', 'Run is not active');
   if (current.queuedTransactions.some((transaction) => playerTransactionKindForAction(transaction.action) === kind)) {
     return failure(current, 'kind', 'A transaction of this kind is already queued for the next close');
@@ -333,10 +335,10 @@ export const queuePlayerSessionTransaction = (
 };
 
 /** Remove one queued transaction by its stable session ID. */
-export const cancelPlayerSessionTransaction = (
-  current: PlayerSessionState,
+export const cancelPlayerSessionTransaction = <H extends ReportingState>(
+  current: PlayerSessionState<H>,
   transactionId: number,
-): PlayerDraftResult => {
+): PlayerDraftResult<H> => {
   if (!isActive(current)) return failure(current, 'status', 'Run is not active');
   if (!Number.isSafeInteger(transactionId) || transactionId < 1) return failure(current, 'transaction_id', 'Transaction ID must be a positive integer');
   if (!current.queuedTransactions.some((transaction) => transaction.id === transactionId)) {

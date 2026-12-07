@@ -82,18 +82,18 @@ test('incremental autosave commits each historical month and rejects a stale tab
   await page.goto('/');
   const openSettings = (p: typeof page) => p.getByText('Settings', { exact: true }).click();
   await openSettings(page);
-  await expect(page.getByRole('status', { name: 'Browser autosave' })).toContainText('Last committed: month 0');
+  await expect(page.getByRole('status', { name: 'Browser autosave' })).toHaveText(/^Game autosaved in this browser\. Last committed: month 0/);
   const stale = await context.newPage();
   await stale.goto(page.url());
   await openSettings(stale);
-  await expect(stale.getByRole('status', { name: 'Browser autosave' })).toContainText('Last committed: month 0');
+  await expect(stale.getByRole('status', { name: 'Browser autosave' })).toHaveText(/^Game autosaved in this browser\. Last committed: month 0/);
   // The second tab has acquired the latest commit; the first tab must not overwrite it.
   await page.getByLabel('Advance time').selectOption('month');
   await page.getByRole('button', { name: '▶ Run', exact: true }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Another tab changed the browser save' })).toBeVisible();
   await stale.getByLabel('Advance time').selectOption('month');
   await stale.getByRole('button', { name: '▶ Run', exact: true }).click();
-  await expect(stale.getByRole('status', { name: 'Browser autosave' })).toContainText('Last committed: month 1');
+  await expect(stale.getByRole('status', { name: 'Browser autosave' })).toHaveText(/^Game autosaved in this browser\. Last committed: month 1/);
   const count = await stale.evaluate(() => new Promise<number>((resolve, reject) => {
     const request = indexedDB.open('banksim-browser-saves', 2);
     request.onerror = () => reject(request.error);

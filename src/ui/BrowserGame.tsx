@@ -1,6 +1,6 @@
 import { Component, useEffect, useState, type ReactNode } from 'react';
 import App from '../App';
-import type { PlayerSessionState } from '../application/playerSession';
+import type { BrowserPlayerSession } from '../application/playerSession';
 import { loadBrowserGame } from './browserAutosave';
 
 class GameRecovery extends Component<{ children: ReactNode; onNew: () => void }, { failed: boolean }> {
@@ -13,7 +13,7 @@ class GameRecovery extends Component<{ children: ReactNode; onNew: () => void },
 }
 
 export default function BrowserGame() {
-  const [game, setGame] = useState<{ loaded: boolean; session?: PlayerSessionState; error?: boolean; generation: number }>({ loaded: false, generation: 0 });
+  const [game, setGame] = useState<{ loaded: boolean; session?: BrowserPlayerSession; error?: boolean; generation: number }>({ loaded: false, generation: 0 });
   useEffect(() => {
     let active = true;
     void loadBrowserGame().then(

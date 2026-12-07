@@ -1,3 +1,4 @@
+import type { MonthlyReportingRecord, ReportingState } from '../domain/monthlyReportingRecord';
 import type { BankState } from '../domain/bankState';
 import type { SimulationConfig } from '../domain/config';
 import type { PlayerAction } from '../domain/actions';
@@ -29,7 +30,7 @@ import { SEED_SCHEME_VERSION } from '../engine/seedScheme';
 export type PlayerRunStatus = 'active' | 'bank_failure' | 'horizon_reached' | 'owner_stopped' | 'server_error' | 'interrupted';
 
 /** Complete player session state, excluding operational request/provider audit metadata. */
-export interface PlayerSessionState {
+export interface PlayerSessionState<H extends ReportingState = BankState> {
   runId: string;
   revision: number;
   seed: number;
@@ -40,7 +41,7 @@ export interface PlayerSessionState {
   config: SimulationConfig;
   openingState: BankState;
   bankState: BankState;
-  stateHistory: BankState[];
+  stateHistory: H[];
   eventLog: SimulationEvent[];
   lastAttribution: StepAttribution | null;
   actionForm: ActionFormState;
@@ -57,16 +58,19 @@ export interface PlayerSessionState {
   stopReason?: string;
 }
 
+/** Browser sessions keep a complete opening and live state, plus report-only closing records. */
+export type BrowserPlayerSession = PlayerSessionState<MonthlyReportingRecord>;
+
 export interface PlayerSessionIssue {
   field: string;
   message: string;
 }
 
-export type ClosePlayerMonthResult =
-  | { accepted: false; session: PlayerSessionState; issues: PlayerSessionIssue[]; reason: 'invalid' | 'terminal' }
+export type ClosePlayerMonthResult<H extends ReportingState = BankState> =
+  | { accepted: false; session: PlayerSessionState<H>; issues: PlayerSessionIssue[]; reason: 'invalid' | 'terminal' }
   | {
       accepted: true;
-      session: PlayerSessionState;
+      session: PlayerSessionState<H>;
       actions: PlayerAction[];
       shocks: Shock[];
       events: SimulationEvent[];
@@ -161,10 +165,10 @@ export const updatePlayerSessionSafetyPause = (
  * Apply the same form validation, grouped action construction, scenario trigger and one-month
  * controller step used by the GUI. This is the only application-layer month-close path.
  */
-export const closePlayerSessionMonth = (
-  current: PlayerSessionState,
+export const closePlayerSessionMonth = <H extends ReportingState>(
+  current: PlayerSessionState<H>,
   controller: SimulationController
-): ClosePlayerMonthResult => {
+): ClosePlayerMonthResult<H | BankState> => {
   if (current.status !== 'active' || current.bankState.status.hasFailed ||
       (current.horizonMonths !== undefined && current.bankState.time.step - current.openingState.time.step >= current.horizonMonths)) {
     return { accepted: false, session: current, issues: [], reason: 'terminal' };
@@ -225,7 +229,7 @@ export const closePlayerSessionMonth = (
       ? 'horizon_reached'
       : 'active';
   const pausedForAttention = status === 'active' && current.safetyPause && Boolean(attentionReason(nextState, current.config));
-  const session: PlayerSessionState = {
+  const session: PlayerSessionState<H | BankState> = {
     ...current,
     revision: current.revision + 1,
     bankState: nextState,

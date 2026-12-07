@@ -3,7 +3,7 @@ import { prepareScenarioSession } from './scenarioSession';
 import { SimulationController } from './simulationController';
 import { createPlayerSessionState, closePlayerSessionMonth } from './playerSession';
 import { queuePlayerSessionTransaction } from './playerSessionCommands';
-import { compressGameSave, expandGameSave, normalizeSaveCode, formatSaveCode, readSaveBytes } from './publicSaveFormat';
+import { compressGameSave, expandGameSave, normalizeSaveCode, formatSaveCode, readSaveBytes, compactBrowserSession } from './publicSaveFormat';
 
 describe('portable public game snapshot', () => {
   it('continues identically after restoring a compressed save with spread policies and queued orders', async () => {
@@ -19,9 +19,13 @@ describe('portable public game snapshot', () => {
     const queued = queuePlayerSessionTransaction(first.session, 'giltTrade');
     if (!queued.accepted) throw Error('Could not queue test transaction');
     const restored = await expandGameSave(await compressGameSave(queued.session));
-    expect(restored).toEqual(queued.session);
+    expect(restored).toEqual(compactBrowserSession(queued.session));
     expect(restored.bankState.time.date).toBeInstanceOf(Date);
-    expect(closePlayerSessionMonth(restored, controller)).toEqual(closePlayerSessionMonth(queued.session, controller));
+    const continued = closePlayerSessionMonth(restored, controller);
+    const reference = closePlayerSessionMonth(queued.session, controller);
+    expect(continued.accepted).toBe(true);
+    expect(reference.accepted).toBe(true);
+    expect(compactBrowserSession(continued.session)).toEqual(compactBrowserSession(reference.session));
   });
   it('normalizes codes and rejects over-limit streams and corrupt gzip', async () => {
     const code = '0123456789ABCDEFGHJK';

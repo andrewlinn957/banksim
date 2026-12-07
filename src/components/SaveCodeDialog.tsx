@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { PlayerSessionState } from '../application/playerSession';
+import type { BrowserPlayerSession } from '../application/playerSession';
 import { createOnlineSave, loadOnlineSave, onlineSavesAvailable } from '../ui/publicSaveClient';
 
 export default function SaveCodeDialog({ mode, session, onClose, onRestore }: {
-  mode: 'save' | 'load'; session: PlayerSessionState; onClose: () => void; onRestore: (session: PlayerSessionState) => void;
+  mode: 'save' | 'load'; session: BrowserPlayerSession; onClose: () => void; onRestore: (session: BrowserPlayerSession) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [code, setCode] = useState('');

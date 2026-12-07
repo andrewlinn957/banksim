@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { PlayerSessionState } from '../application/playerSession';
-import type { BankState } from '../domain/bankState';
+import type { PlayerSessionState, BrowserPlayerSession } from '../application/playerSession';
+import { isMonthlyReportingRecord, type MonthlyReportingRecord, type ReportingState } from '../domain/monthlyReportingRecord';
 import { decodeBrowserSession, validateBrowserSession } from '../application/publicSaveFormat';
 
 const DATABASE = 'banksim-browser-saves';
@@ -15,12 +15,12 @@ interface Manifest {
   commit: string;
   count: number;
 }
-type LiveSession = Omit<PlayerSessionState, 'stateHistory'>;
+type LiveSession = Omit<BrowserPlayerSession, 'stateHistory'>;
 type Head = string | Manifest | undefined;
 let database: Promise<IDBDatabase> | undefined;
 let pendingWrite: Promise<void> = Promise.resolve();
 let observedHead: Head;
-let committedHistory: readonly BankState[] = [];
+let committedHistory: readonly MonthlyReportingRecord[] = [];
 let committedLabel: string | undefined;
 
 const isManifest = (value: unknown): value is Manifest => {
@@ -31,7 +31,7 @@ const isManifest = (value: unknown): value is Manifest => {
 };
 const sameHead = (a: unknown, b: Head): boolean =>
   isManifest(a) && isManifest(b) ? a.commit === b.commit : a === b;
-const label = (session: PlayerSessionState): string => {
+const label = (session: BrowserPlayerSession): string => {
   const month = session.bankState.time.step - session.openingState.time.step;
   const date = session.bankState.time.date.toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
   return 'month ' + month + ' (' + date + ')';
@@ -63,7 +63,7 @@ const openDatabase = (): Promise<IDBDatabase> => {
   return database;
 };
 
-export const loadBrowserGame = async (): Promise<PlayerSessionState | undefined> => {
+export const loadBrowserGame = async (): Promise<BrowserPlayerSession | undefined> => {
   await pendingWrite;
   const db = await openDatabase();
   const records = await new Promise<{ head: unknown; live?: unknown; history?: unknown[] }>((resolve, reject) => {
@@ -99,17 +99,17 @@ export const loadBrowserGame = async (): Promise<PlayerSessionState | undefined>
   if (!records.live || !records.history || records.history.length !== head.count) {
     throw new Error('Browser save history is incomplete.');
   }
-  const session = validateBrowserSession({ ...(records.live as LiveSession), stateHistory: records.history } as PlayerSessionState);
-  committedHistory = session.stateHistory;
+  const session = validateBrowserSession({ ...(records.live as LiveSession), stateHistory: records.history } as PlayerSessionState<ReportingState>);
+  committedHistory = records.history.every(record => record && typeof record === 'object' && isMonthlyReportingRecord(record as ReportingState)) ? session.stateHistory : [];
   committedLabel = label(session);
   return session;
 };
 
 // The manifest, current session and any new immutable historical months commit together.
 // Comparing the previous manifest inside the transaction prevents a stale tab overwriting a newer game.
-export const saveBrowserGame = (session: PlayerSessionState): Promise<void> => {
+export const saveBrowserGame = (input: PlayerSessionState<ReportingState>): Promise<void> => {
   const write = pendingWrite.catch(() => {}).then(async () => {
-    validateBrowserSession(session);
+    const session = validateBrowserSession(input);
     const db = await openDatabase();
     const { stateHistory, ...live } = session;
     const manifest: Manifest = {
@@ -159,7 +159,7 @@ export const saveBrowserGame = (session: PlayerSessionState): Promise<void> => {
 
 const lastCommitted = () => committedLabel ? ' Last committed: ' + committedLabel + '.' : ' No confirmed browser save.';
 
-export const useBrowserAutosave = (session: PlayerSessionState): string => {
+export const useBrowserAutosave = (session: BrowserPlayerSession): string => {
   const [status, setStatus] = useState('Saving to this browser…' + lastCommitted());
   useEffect(() => {
     let active = true;
