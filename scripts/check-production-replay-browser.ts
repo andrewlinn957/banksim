@@ -62,7 +62,7 @@ async function storedReplay(page: Page) {
     };
   }));
 }
-async function confirmSaved(page: Page, month: number) {
+async function confirmSaved(page: Page, month: number, requireReplay = true) {
   await page.getByText('Settings', { exact: true }).click({ timeout: 120000 });
   await page.getByRole('status', { name: 'Browser autosave' }).waitFor({ state: 'visible' });
   await page.waitForFunction(month => {
@@ -70,7 +70,8 @@ async function confirmSaved(page: Page, month: number) {
     return text?.startsWith('Game autosaved in this browser. Last committed: month ' + month + ' (');
   }, month, { timeout: 120000 });
   const stored = await storedReplay(page);
-  assert(stored.replay && stored.size > 0 && stored.size < 8192 && stored.history === 0, JSON.stringify(stored));
+  if (requireReplay) assert(stored.replay && stored.size > 0 && stored.size < 8192 && stored.history === 0, JSON.stringify(stored));
+  else assert(stored.replay ? stored.size > 0 : stored.history === month + 1, JSON.stringify(stored));
   return stored;
 }
 
@@ -86,9 +87,24 @@ try {
   const legacyBrowser = await chromium.launch();
   try {
     const page = await legacyBrowser.newPage();
+    page.on('console', m => { if (m.text().includes('Replay save verification')) console.log('BROWSER_DEBUG ' + m.text()); });
     await seedDatabase(page, encodePlayerSessionState(first.session));
     await page.goto(url);
-    console.log('LEGACY_MIGRATION ' + JSON.stringify(await confirmSaved(page, 1)));
+    console.log('LEGACY_MIGRATION ' + JSON.stringify(await confirmSaved(page, 1, false)));
+    await page.reload();
+    await confirmSaved(page, 1, false);
+    await page.getByRole('navigation', { name: 'Bank areas' }).getByRole('button', { name: 'Deposits', exact: true }).click();
+    assert.equal(await page.getByRole('region', { name: 'Retail current accounts' }).locator('input').inputValue(), '2.35');
+    page.once('dialog', d => d.accept());
+    await page.getByRole('button', { name: 'New game', exact: true }).click();
+    await page.getByLabel('Advance time').selectOption('month');
+    await page.getByRole('button', { name: '▶ Run', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Bank areas' }).getByRole('button', { name: 'Deposits', exact: true }).click();
+    await page.getByRole('region', { name: 'Retail current accounts' }).locator('input').fill('2.35');
+    if (!(await page.locator('.settings-menu').getAttribute('open'))) await page.getByText('Settings', { exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Browser autosave"]')?.textContent?.startsWith('Game autosaved in this browser. Last committed: month 1 ('));
+    const fresh = await storedReplay(page);
+    assert(fresh.replay && fresh.size < 8192, JSON.stringify(fresh));
     await page.route('**/api/public-saves/v1/saves', async route => {
       portable = route.request().postDataBuffer() ?? undefined;
       await route.fulfill({ status: 201, json: { code: 'BS-0123-4567-89AB-CDEF-GHJK' } });
@@ -122,6 +138,8 @@ try {
       // resume path and native IndexedDB in each actual browser engine.
       const page = await browser.newPage();
       page.on('pageerror', error => console.error(name, error.message));
+      page.on('console', m => { if (m.text().includes('Replay save verification')) console.log(name + ' ' + m.text()); });
+      // Verify the archived engine's ability to reconstruct the same journal.
       await seedDatabase(page, Array.from(new Uint8Array(bytes)));
       const start = performance.now();
       await page.goto(url);

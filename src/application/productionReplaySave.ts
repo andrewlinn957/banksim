@@ -35,7 +35,8 @@ export class ReplaySaveBuilder {
     if (sparse?.length !== session.timeline.length) sparse = undefined;
     try {
       return await this.verify(session, sparse);
-    } catch {
+    } catch (cause) {
+      console.debug('Replay save verification used fallback:', cause instanceof Error ? cause.message : 'Unknown mismatch');
       // A legacy journal, changed engine or unavailable sparse history must not
       // make a previously valid game unsavable. Try exact actions before snapshots.
       if (sparse) {
