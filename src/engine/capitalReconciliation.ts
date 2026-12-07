@@ -9,7 +9,7 @@ import { eligibleTier2OwnFunds } from '../products/regulatory';
  * their numerator is reconstructed using the supplied configuration and is
  * explicitly marked as not captured.
  */
-export const capitalReconciliation = (state: BankState, config: SimulationConfig) => {
+export const capitalReconciliation = (state: Pick<BankState, 'financial' | 'risk' | 'equityMarket'>, config: SimulationConfig) => {
   const risk = state.risk.riskMetrics;
   const capital = state.financial.capital;
   const inclusionRate = Math.max(0, Math.min(1, config.behaviour.securitiesAccounting?.fvociCet1InclusionRate ?? 1));

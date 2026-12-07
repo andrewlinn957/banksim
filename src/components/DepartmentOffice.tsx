@@ -1,3 +1,4 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { BankState } from '../domain/bankState';
 import { baseConfig } from '../config/baseConfig';
 import { Department, departmentSummary } from '../game/departments';
@@ -11,7 +12,7 @@ import { buildTreasuryTransactionLimits } from '../presentation/treasuryLimits';
 import type { QueuedPlayerTransactionSummary, PlayerTransactionKind } from '../application/playerTransactions';
 
 interface Props {
- department:Department; state:BankState; history:BankState[]; form:ActionFormState;
+ department:Department; state:BankState; history:ReportingState[]; form:ActionFormState;
  errors:Partial<Record<keyof ActionFormState,string>>; hasErrors:boolean;
  onChange:(form:ActionFormState)=>void;
  onReport:(tab:string,metric?:RegulatoryMetric,origin?:Department)=>void; onHelp:(id:string)=>void;

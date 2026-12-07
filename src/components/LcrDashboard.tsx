@@ -1,3 +1,4 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { useState } from 'react';
 import { BankState } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
@@ -58,7 +59,7 @@ function ContributionDetailTable({title,contributions,totalLabel,totalValue}:{ti
  if(totalLabel&&totalValue!==undefined)rows.push([totalLabel,detailCurrency(totalValue)]);
  return <section className="lcr-contribution-detail"><DetailTable title={title} rows={rows}/><details onToggle={event=>setExpanded(event.currentTarget.open)}><summary>Show {contributions.length} underlying contributions</summary>{expanded&&<DetailTable title={`${title} — underlying contributions`} rows={underlyingContributionRows(contributions)}/>}</details></section>;
 }
-export default function LcrDashboard({state,config,history}:{state:BankState;config:SimulationConfig;history:BankState[]}) {
+export default function LcrDashboard({state,config,history}:{state:BankState;config:SimulationConfig;history:ReportingState[]}) {
  const d=lcrDashboardData(state,config);
  const maxRatio=Math.max(2,d.requirement*1.2,d.target*1.2,Number.isFinite(d.ratio)?d.ratio*1.1:0);
  const pp=Number.isFinite(d.ratio)?`${d.ratio>=d.requirement?'+':''}${((d.ratio-d.requirement)*100).toFixed(1)}pp`:'N/A';

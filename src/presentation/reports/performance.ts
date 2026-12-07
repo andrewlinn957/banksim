@@ -1,7 +1,8 @@
+import type { ReportingState } from '../../domain/monthlyReportingRecord';
 import type { BankState } from '../../domain/bankState';
 import { periodHistory } from '../../game/management';
 
-export const buildPerformanceReportData = (history: BankState[], periodMonths: 3 | 12) => {
+export const buildPerformanceReportData = (history: ReportingState[], periodMonths: 3 | 12) => {
   const periods = periodHistory(history, periodMonths);
   const visiblePeriods = periods.slice(-12);
   const latest = periods.at(-1);

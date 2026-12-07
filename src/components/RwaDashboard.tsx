@@ -1,3 +1,4 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { useMemo, useState } from 'react';
 import { BankState } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
@@ -83,7 +84,7 @@ function RegionMap({ regionalRwa }: { regionalRwa: Record<UkItl1Region, number> 
   );
 }
 
-export default function RwaDashboard({ state, config, history }: { state: BankState; config: SimulationConfig; history: BankState[] }) {
+export default function RwaDashboard({ state, config, history }: { state: BankState; config: SimulationConfig; history: ReportingState[] }) {
   const d = useMemo(() => rwaDashboardData(state, config), [state, config]);
   const compositionRows = [
     ...d.assetRows,

@@ -1,6 +1,6 @@
+import type { ReportingState } from '../../domain/monthlyReportingRecord';
 import type { BankState } from '../../domain/bankState';
-import { creditStageDiagnostics } from '../../engine/creditStageDiagnostics';
-import { loanCarryingAmounts } from '../../products/loanBalances';
+import { reportCreditStageDiagnostics, reportLoanCarryingAmounts, reportWorkoutTotals } from '../monthlyReporting';
 
 const STAGES = [
   { key: 'stage1', label: 'Stage 1', trigger: 'No significant increase in risk', measure: '12-month ECL', className: 'stage-one' },
@@ -48,14 +48,14 @@ const sumValues = (record: object | undefined): number =>
 const dateLabel = (date: Date): string =>
   date.toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-const vintageName = (step: number | null | undefined, history: readonly BankState[]): string => {
+const vintageName = (step: number | null | undefined, history: readonly ReportingState[]): string => {
   const openingStep = history[0]?.time.step ?? 0;
   if (step == null || step <= openingStep) return 'Opening book';
   const snapshot = history.find((state) => state.time.step === step);
   return snapshot ? String(snapshot.time.date.getUTCFullYear()) : 'In-run';
 };
 
-const buildVintageRows = (history: readonly BankState[]): VintageRow[] => {
+const buildVintageRows = (history: readonly ReportingState[]): VintageRow[] => {
   const totals = new Map<string, VintageRow>();
   const rowFor = (product: string, vintage: string): VintageRow => {
     const key = `${product}|${vintage}`;
@@ -68,7 +68,7 @@ const buildVintageRows = (history: readonly BankState[]): VintageRow[] => {
   };
 
   if (history.length > 0) {
-    Object.entries(loanCarryingAmounts(history[0]).byProduct).forEach(([product, amounts]) => {
+    Object.entries(reportLoanCarryingAmounts(history[0]).byProduct).forEach(([product, amounts]) => {
       if (amounts) rowFor(product, 'Opening book').booked = amounts.gross;
     });
   }
@@ -97,12 +97,12 @@ const buildVintageRows = (history: readonly BankState[]): VintageRow[] => {
   return [...totals.values()].sort((a, b) => a.vintage.localeCompare(b.vintage) || a.product.localeCompare(b.product));
 };
 
-export const buildCreditLossesReportData = (history: BankState[]) => {
+export const buildCreditLossesReportData = (history: ReportingState[]) => {
   const latest = history[history.length - 1];
   if (!latest) return null;
-  const carrying = loanCarryingAmounts(latest).total;
+  const carrying = reportLoanCarryingAmounts(latest).total;
   const bridge = latest.periodFlows?.provisionBridge;
-  const diagnostic = creditStageDiagnostics(latest);
+  const diagnostic = reportCreditStageDiagnostics(latest);
   const grossByStage = diagnostic.stageGross;
   const totalStageGross = Object.values(grossByStage).reduce((sum, value) => sum + value, 0);
   const allowances = bridge?.fundedAllowanceClosingByStage;
@@ -132,9 +132,7 @@ export const buildCreditLossesReportData = (history: BankState[]) => {
       bridgeGap: monthBridge?.reconciliationDifference ?? null,
     }];
   });
-  const workouts = Object.values(latest.workoutPipelines ?? {}).flatMap((buckets) => buckets ?? []);
-  const workoutStock = workouts.reduce((sum, bucket) => sum + Math.max(0, bucket.defaultedPrincipal), 0);
-  const expectedRecoveries = workouts.reduce((sum, bucket) => sum + Math.max(0, bucket.defaultedPrincipal) * Math.max(0, Math.min(1, bucket.expectedRecoveryRate)), 0);
+  const { workoutStock, expectedRecoveries } = reportWorkoutTotals(latest);
 
   return {
     carrying,

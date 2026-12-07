@@ -1,3 +1,4 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { useState } from 'react';
 import type { BankState } from '../domain/bankState';
 import type { ProductType } from '../domain/enums';
@@ -7,7 +8,7 @@ import './CreditLossesPanel.css';
 import { buildCreditLossesReportData } from '../presentation/reports/creditLosses';
 
 
-const CreditLossesPanel = ({ history }: { history: BankState[] }) => {
+const CreditLossesPanel = ({ history }: { history: ReportingState[] }) => {
   const [showAllMonths, setShowAllMonths] = useState(false);
   const data = buildCreditLossesReportData(history);
 

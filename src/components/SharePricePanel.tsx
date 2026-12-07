@@ -1,3 +1,4 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { useMemo, useState } from 'react';
 import { BankState } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
@@ -7,7 +8,7 @@ import { buildMonthChange, buildSharePriceReportData, quotedPe, SHARE_PRICE_SERI
 
 interface Props {
   state: BankState;
-  history: BankState[];
+  history: ReportingState[];
   config: SimulationConfig;
 }
 

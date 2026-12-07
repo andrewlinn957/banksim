@@ -1,3 +1,4 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { BankState } from '../domain/bankState';
 import { AssetProductType as A, LiabilityProductType as L } from '../domain/enums';
 import { PRODUCTS } from '../products/catalogue';
@@ -28,7 +29,7 @@ const metric = (label: string, rawValue: number, unit: DepartmentMetric['unit'] 
     : Number.isFinite(rawValue) ? `${rawValue >= 0 ? '+' : '−'}${Math.abs(rawValue * 100).toFixed(2)} pp` : 'Unavailable',
 });
 
-function quarterStates(state: BankState, history: BankState[]) {
+function quarterStates(state: BankState, history: ReportingState[]) {
   const first = history[0] ?? state;
   const elapsed = Math.max(0, state.time.step - first.time.step);
   const openingStep = first.time.step + Math.floor(Math.max(0, elapsed - 1) / 3) * 3;
@@ -38,7 +39,7 @@ function quarterStates(state: BankState, history: BankState[]) {
   return { opening, recorded: [...recorded.values()], complete: recorded.size === state.time.step - openingStep };
 }
 
-export function departmentSummary(department: Department, state: BankState, history: BankState[]): DepartmentSummary {
+export function departmentSummary(department: Department, state: BankState, history: ReportingState[]): DepartmentSummary {
   const m = state.risk.riskMetrics;
   const quarter = quarterStates(state, history);
   const balance = (product: A | L) => state.financial.balanceSheet.items.filter(i => i.productType === product).reduce((n, i) => n + i.balance, 0);

@@ -1,4 +1,4 @@
-import type { BankState } from '../../domain/bankState';
+import type { ReportingState } from '../../domain/monthlyReportingRecord';
 import { BalanceSheetSide, LiabilityProductType, type ProductType } from '../../domain/enums';
 import type { BalanceSheetItem } from '../../domain/balanceSheet';
 import type { SeriesPoint, StatementRow } from '../../types/statements';
@@ -11,16 +11,16 @@ const buildStepChange = (series: SeriesPoint[]): number | null => {
   return ((latest.value - prior.value) / Math.abs(prior.value)) * 100;
 };
 
-const balanceForProduct = (state: BankState, product: ProductType): number =>
+const balanceForProduct = (state: ReportingState, product: ProductType): number =>
   state.financial.balanceSheet.items.find((i) => i.productType === product)?.balance ?? 0;
 
-const seriesFromHistory = (history: BankState[], selector: (state: BankState) => number): SeriesPoint[] =>
+const seriesFromHistory = (history: ReportingState[], selector: (state: ReportingState) => number): SeriesPoint[] =>
   history.map((s) => ({ step: s.time.step, value: selector(s) }));
 
-const sumSide = (state: BankState, side: BalanceSheetSide): number =>
+const sumSide = (state: ReportingState, side: BalanceSheetSide): number =>
   state.financial.balanceSheet.items.filter((i) => i.side === side).reduce((sum, item) => sum + item.balance, 0);
 
-const buildBalanceRow = (item: BalanceSheetItem, history: BankState[]): StatementRow => {
+const buildBalanceRow = (item: BalanceSheetItem, history: ReportingState[]): StatementRow => {
   const series = seriesFromHistory(history, (s) => balanceForProduct(s, item.productType));
   return {
     id: item.productType,
@@ -32,7 +32,7 @@ const buildBalanceRow = (item: BalanceSheetItem, history: BankState[]): Statemen
   };
 };
 
-export const buildAssetRows = (state: BankState, history: BankState[]): StatementRow[] => {
+export const buildAssetRows = (state: ReportingState, history: ReportingState[]): StatementRow[] => {
   const assets = state.financial.balanceSheet.items.filter((i) => i.side === BalanceSheetSide.Asset);
   const rows = assets.map((item) => buildBalanceRow(item, history));
   const totalSeries = seriesFromHistory(history, (s) => sumSide(s, BalanceSheetSide.Asset));
@@ -46,7 +46,7 @@ export const buildAssetRows = (state: BankState, history: BankState[]): Statemen
   return rows;
 };
 
-export const buildLiabilityRows = (state: BankState, history: BankState[]): StatementRow[] => {
+export const buildLiabilityRows = (state: ReportingState, history: ReportingState[]): StatementRow[] => {
   const liabilities = state.financial.balanceSheet.items.filter((i) => i.side === BalanceSheetSide.Liability && !(i.productType === LiabilityProductType.WholesaleFundingST && Math.abs(i.balance) < 1));
   const rows = liabilities.map((item) => buildBalanceRow(item, history));
 
@@ -122,8 +122,8 @@ export const buildLiabilityRows = (state: BankState, history: BankState[]): Stat
   return rows;
 };
 
-export const buildIncomeRows = (state: BankState, history: BankState[]): StatementRow[] => {
-  const fields: Array<{ id: string; label: string; selector: (s: BankState) => number }> = [
+export const buildIncomeRows = (state: ReportingState, history: ReportingState[]): StatementRow[] => {
+  const fields: Array<{ id: string; label: string; selector: (s: ReportingState) => number }> = [
     { id: 'interestIncome', label: 'Interest income', selector: (s) => s.financial.incomeStatement.interestIncome },
     { id: 'interestExpense', label: 'Interest expense', selector: (s) => s.financial.incomeStatement.interestExpense },
     { id: 'netInterestIncome', label: 'Net interest income', selector: (s) => s.financial.incomeStatement.netInterestIncome },
@@ -160,8 +160,8 @@ export const buildIncomeRows = (state: BankState, history: BankState[]): Stateme
   });
 };
 
-export const buildCashRows = (state: BankState, history: BankState[]): StatementRow[] => {
-  const fields: Array<{ id: string; label: string; selector: (s: BankState) => number }> = [
+export const buildCashRows = (state: ReportingState, history: ReportingState[]): StatementRow[] => {
+  const fields: Array<{ id: string; label: string; selector: (s: ReportingState) => number }> = [
     { id: 'cashStart', label: 'Cash at start', selector: (s) => s.financial.cashFlowStatement.cashStart },
     { id: 'operatingCashFlow', label: 'Operating cash flow', selector: (s) => s.financial.cashFlowStatement.operatingCashFlow },
     { id: 'investingCashFlow', label: 'Investing cash flow', selector: (s) => s.financial.cashFlowStatement.investingCashFlow },
@@ -182,7 +182,7 @@ export const buildCashRows = (state: BankState, history: BankState[]): Statement
   });
 };
 
-export const buildAccountsReportData = (state: BankState, history: BankState[]) => ({
+export const buildAccountsReportData = (state: ReportingState, history: ReportingState[]) => ({
   assets: buildAssetRows(state, history),
   liabilities: buildLiabilityRows(state, history),
   income: buildIncomeRows(state, history),

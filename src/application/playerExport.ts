@@ -1,3 +1,4 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import type { BankState } from '../domain/bankState';
 import type { SimulationConfig } from '../domain/config';
 import type { ActionTimelineEntry } from '../domain/runHistory';
@@ -6,14 +7,13 @@ import type { Shock } from '../domain/shocks';
 import type { PlayerAction } from '../domain/actions';
 import { AssetProductType, BalanceSheetSide } from '../domain/enums';
 import { PRODUCTS } from '../products/catalogue';
-import { loanCarryingAmounts } from '../products/loanBalances';
+import { reportLoanCarryingAmounts, reportCreditStageDiagnostics } from '../presentation/monthlyReporting';
 import { capitalReconciliation } from '../engine/capitalReconciliation';
-import { creditStageDiagnostics } from '../engine/creditStageDiagnostics';
 import { customerDeposits } from '../game/management';
 
 export interface PlayerRunExportInput {
   bankState: BankState;
-  stateHistory: BankState[];
+  stateHistory: ReportingState[];
   simConfig: SimulationConfig;
   timeline: ActionTimelineEntry[];
   events: SimulationEvent[];
@@ -25,8 +25,8 @@ export const buildPlayerRunExtract = ({ bankState, stateHistory, simConfig, time
   const roundPrecise = (value: number) => Math.round(value * 10_000) / 10_000;
   const roundPerShare = (value: number) => Math.round(value * 1_000_000) / 1_000_000;
   const millions = (value: number) => round(value / 1_000_000);
-  const loanBalanceHistory = stateHistory.map(loanCarryingAmounts);
-  const flowValue = (state: BankState, key: keyof NonNullable<BankState['periodFlows']>, product?: string): number => {
+  const loanBalanceHistory = stateHistory.map(reportLoanCarryingAmounts);
+  const flowValue = (state: ReportingState, key: keyof NonNullable<BankState['periodFlows']>, product?: string): number => {
     const flow = state.periodFlows;
     if (!flow || product === undefined) return 0;
     const field = flow[key];
@@ -159,7 +159,7 @@ export const buildPlayerRunExtract = ({ bankState, stateHistory, simConfig, time
   }));
   const capitalBridgeHistory = stateHistory.map(state => capitalReconciliation(state, simConfig));
   const nullableRound = (value: number | null) => value === null ? null : roundPrecise(value);
-  const summarizeCapital = (state: BankState) => {
+  const summarizeCapital = (state: ReportingState) => {
     const c = capitalReconciliation(state, simConfig);
     return {
       capturedAtClose: c.captured,
@@ -174,7 +174,7 @@ export const buildPlayerRunExtract = ({ bankState, stateHistory, simConfig, time
       book: { accountingEquityM: roundPrecise(c.accountingEquity / 1_000_000), at1M: roundPrecise(c.at1 / 1_000_000), commonBookEquityM: roundPrecise(c.commonBookEquity / 1_000_000), capitalLedgerCommonEquityM: roundPrecise(c.capitalLedgerCommonEquity / 1_000_000), bookEquityDifferenceM: roundPrecise(c.bookEquityDifference / 1_000_000), sharesM: roundPrecise(c.sharesOutstanding / 1_000_000), calculatedBvps: nullableRound(c.calculatedBvps), reportedBvps: nullableRound(c.reportedBvps), calculatedPb: nullableRound(c.calculatedPriceToBook), reportedPb: nullableRound(c.reportedPriceToBook) },
     };
   };
-  const summarizeState = (state: BankState) => {
+  const summarizeState = (state: ReportingState) => {
     const byProduct = (side: BalanceSheetSide) => state.financial.balanceSheet.items
       .filter((item) => item.side === side)
       .reduce<Record<string, number>>((totals, item) => {
@@ -184,7 +184,7 @@ export const buildPlayerRunExtract = ({ bankState, stateHistory, simConfig, time
     const total = (side: BalanceSheetSide) => millions(state.financial.balanceSheet.items
       .filter((item) => item.side === side)
       .reduce((sum, item) => sum + item.balance, 0));
-    const loanAmounts = loanCarryingAmounts(state);
+    const loanAmounts = reportLoanCarryingAmounts(state);
     const loanAmountsM = (amounts: typeof loanAmounts.total) => Object.fromEntries(Object.entries(amounts).map(([key, value]) => [key, roundPrecise(value / 1_000_000)]));
     const risk = state.risk.riskMetrics;
     return {
@@ -242,7 +242,7 @@ export const buildPlayerRunExtract = ({ bankState, stateHistory, simConfig, time
     .filter((event) => event.severity !== 'info' || /filled|partial|capital|dividend|default|breach|failed|maturit|settled/i.test(event.message))
     .slice(-24)
     .map(({ severity, message, tags }) => [severity, message.slice(0, 180), ...(tags?.length ? [tags] : [])]);
-  const flowMaps = (select: (state: BankState) => Partial<Record<string, number>> | undefined) =>
+  const flowMaps = (select: (state: ReportingState) => Partial<Record<string, number>> | undefined) =>
     stateHistory.map((state, index) => index === 0 || !state.periodFlows?.provisionBridge
       ? null
       : millionsPrecise(sumMap(select(state))));
@@ -343,7 +343,7 @@ export const buildPlayerRunExtract = ({ bankState, stateHistory, simConfig, time
         creditStages: {
           legend: '[Stage 1 gross £m, Stage 2 gross £m, Stage 3 gross £m, performing reference annual PD %, performing current annual PD %, Stage 2 cure-probation gross £m]',
           rows: stateHistory.map(state => {
-            const c = creditStageDiagnostics(state);
+            const c = reportCreditStageDiagnostics(state);
             return [c.stageGross.stage1 / 1e6, c.stageGross.stage2 / 1e6, c.stageGross.stage3 / 1e6, c.performingReferenceAnnualPd === null ? null : c.performingReferenceAnnualPd * 100, c.performingCurrentAnnualPd === null ? null : c.performingCurrentAnnualPd * 100, c.stage2CureProbationGross / 1e6].map(nullableRound);
           }),
           note: 'SICR compares current annual PD with origination-reference annual PD as a lifetime-risk proxy. Stage 2 cures require sustained improvement. Seeded seasoned borrower affordability is dispersed; Stage 1 new lending starts without that historical deterioration. ECL uses a flat annual PD hazard, amortising balances and discounted scenario-weighted losses: 12-month default horizon for Stage 1 and remaining lifetime for Stage 2. Stage 3 includes unresolved workouts.',

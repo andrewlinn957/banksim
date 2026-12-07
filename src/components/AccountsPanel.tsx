@@ -1,3 +1,4 @@
+import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { useEffect, useMemo, useState } from 'react';
 import { BankState } from '../domain/bankState';
 import { formatCurrency, formatRate, formatChange } from '../utils/formatters';
@@ -10,7 +11,7 @@ type StatementKey = 'assets' | 'liabilities' | 'income' | 'cashflow';
 
 interface Props {
   state: BankState;
-  history: BankState[];
+  history: ReportingState[];
 }
 
 

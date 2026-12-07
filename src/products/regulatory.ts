@@ -233,7 +233,7 @@ export const productTypesWithLeverageTreatment = (treatment: LeverageRegulatoryC
  * exceed its outstanding balance. Legacy states without a line retain their
  * recorded Tier 2 amount.
  */
-export const eligibleTier2OwnFunds = (state: BankState): number => {
+export const eligibleTier2OwnFunds = (state: Pick<BankState, 'financial'>): number => {
   const recorded = Math.max(0, state.financial.capital.tier2 ?? 0);
   let hasClassifiedLine = false;
   const classifiedBalance = state.financial.balanceSheet.items.reduce((sum, item) => {

@@ -1,3 +1,5 @@
+import { reportGrossLoanPrincipal } from '../monthlyReporting';
+import type { ReportingState } from '../../domain/monthlyReportingRecord';
 import type { BankState } from '../../domain/bankState';
 import type { StepAttribution } from '../../domain/attribution';
 import type { SimulationConfig } from '../../domain/config';
@@ -15,9 +17,9 @@ const moneyMillions = (value: number) => Number.isFinite(value) ? `${value < 0 ?
 const signedMoney = (value: number) => `${value > 0 ? '+' : ''}${moneyMillions(value)}`;
 const monthLabel = (date: Date) => new Date(date).toLocaleDateString('en-GB', { month: 'short', year: '2-digit', timeZone: 'UTC' });
 const dateMonthYear = (date: Date) => new Date(date).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-const grossLoans = (state: BankState) => departmentSummary('Lending', state, [state]).metrics[0].rawValue;
+const grossLoans = reportGrossLoanPrincipal;
 
-const buildTrend = (label: string, rows: BankState[], select: (state: BankState) => number, format: (value: number) => string) => {
+const buildTrend = (label: string, rows: ReportingState[], select: (state: ReportingState) => number, format: (value: number) => string) => {
   const values = rows.map((state) => ({ date: state.time.date, value: select(state) })).filter((point) => Number.isFinite(point.value));
   if (values.length < 2) return { label, waiting: true, message: 'Awaiting two months', points: [] as string[], ariaLabel: `${label}, awaiting two months` };
   const min = Math.min(...values.map((point) => point.value)), max = Math.max(...values.map((point) => point.value)), range = max - min;
@@ -37,7 +39,7 @@ const buildTrend = (label: string, rows: BankState[], select: (state: BankState)
 /** Exact player-visible overview metrics, notices, chart annotations and transaction receipt. */
 export const buildBoardroomOverviewData = (
   state: BankState,
-  history: BankState[],
+  history: ReportingState[],
   pendingActions: string[] = [],
   attribution?: StepAttribution | null,
   config?: SimulationConfig,
