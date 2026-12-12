@@ -1,3 +1,4 @@
+import { initialiseSharePrice } from '../engine/sharePrice';
 // Simple scenario system with scheduled shocks and initial state overrides
 import { BankState } from '../domain/bankState';
 import { Shock } from '../domain/shocks';
@@ -226,6 +227,7 @@ const applyInitialOverride = (
   initializeOpeningSupervisoryAssessments(state, config);
   state.risk.riskMetrics = calculateRiskMetrics({ state, config });
   state.risk.compliance = evaluateCompliance(state.risk.riskMetrics, config.riskLimits);
+  initialiseSharePrice(state, config);
   return state;
 };
 

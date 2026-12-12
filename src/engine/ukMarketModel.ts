@@ -291,7 +291,7 @@ interface Rng {
  * TypeScript notes:
  * - The returned object includes a getter/setter for `seed`, which still satisfies the `Rng` interface.
  */
-const createRng = (seed: number): Rng => {
+export const createRng = (seed: number): Rng => {
   // Bitwise ops in JS/TS convert numbers to 32-bit signed integers.
   let s = seed | 0;
   if (s === 0) s = 0x6d2b79f5;

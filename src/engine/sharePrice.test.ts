@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { baseConfig } from '../config/baseConfig';
+import { getScenarioInitialState } from '../config/scenarios';
 import { initialState } from '../config/initialState';
 import { cloneBankState } from './clone';
 import { createSimulationEngine, updateSharePrice } from './simulation';
@@ -24,6 +25,52 @@ const makeBaselineState = () => {
 };
 
 describe('Share price model', () => {
+  it('prices the opening book without recording fictional earnings or a mechanical first-month rally', () => {
+    const engine = createSimulationEngine();
+    const changes = Array.from({ length: 24 }, (_, seed) => {
+      const state = getScenarioInitialState(null, baseConfig, { seed });
+      const quote = state.equityMarket;
+      expect(quote.trailingEps).toBeNull();
+      expect(quote.earningsHistory).toEqual([]);
+      expect(quote.sharePrice).toBe(quote.fairValuePerShare);
+      expect(state.financial.incomeStatement.netIncome).toBe(0);
+      const close = engine.step({ state, config: baseConfig, actions: [], shocks: [] }).nextState;
+      expect(close.periodFlows!.shareValuation!.earningsReliability).toBeLessThan(1);
+      return close.equityMarket.sharePrice / quote.sharePrice - 1;
+    });
+    expect(changes.filter(r => r > 0).length).toBeGreaterThan(3);
+    expect(changes.filter(r => r < 0).length).toBeGreaterThan(3);
+    expect(Math.abs(changes.reduce((a, b) => a + b) / changes.length)).toBeLessThan(.03);
+    expect(getScenarioInitialState('wholesale-funding-reliance').equityMarket.sharePrice)
+      .toBeLessThan(initialState.equityMarket.sharePrice);
+  });
+
+  it('separates reproducible market sentiment from the business and the macro path', () => {
+    const state = cloneBankState(initialState);
+    const config = structuredClone(baseConfig);
+    config.behaviour.sharePriceModel.sentimentVolatilityMonthly = 0;
+    const run = (settings: typeof baseConfig) => createSimulationEngine().step({
+      state, config: settings, actions: [], shocks: [],
+    }).nextState;
+    const neutral = run(config);
+    const quoted = run(baseConfig);
+    expect(run(baseConfig).equityMarket.sharePrice).toBe(quoted.equityMarket.sharePrice);
+    expect(quoted.market).toEqual(neutral.market);
+    expect(quoted.financial).toEqual(neutral.financial);
+    expect(quoted.equityMarket.fairValuePerShare).toBe(neutral.equityMarket.fairValuePerShare);
+    expect(quoted.equityMarket.sharePrice).not.toBe(neutral.equityMarket.sharePrice);
+  });
+
+  it('marks failed equity immediately even when previously profitable', () => {
+    const state = makeBaselineState();
+    state.status.hasFailed = true;
+    state.financial.incomeStatement.netIncome = 100e6;
+    const result = updateSharePrice(state, baseConfig, 1)!;
+    expect(result.sharePrice).toBe(result.fairValue);
+    expect(result.sharePrice).toBeLessThanOrEqual(result.priorSharePrice * result.failureDiscount);
+    expect(result.sentimentLogReturn).toBe(0);
+  });
+
   it('increases with stronger profitability (EPS signal)', () => {
     const stronger = makeBaselineState();
     stronger.financial.incomeStatement.netIncome = 150e6;
@@ -135,13 +182,19 @@ describe('Share price model', () => {
     const state = cloneBankState(initialState);
     const sharesBefore = state.equityMarket.sharesOutstanding;
 
-    const next = engine.step({
+    const { nextState: next, executions } = engine.step({
       state,
       config: baseConfig,
       actions: [{ type: 'launchCapitalMarketsTransaction', instrument: 'cet1', targetAmount: 0.2e9, maxDiscount: 0.5 }],
       shocks: [],
-    }).nextState;
+    });
 
+    const v = next.periodFlows!.shareValuation!;
+    expect(v.priorSharePrice * next.equityMarket.sharesOutstanding)
+      .toBeCloseTo(state.equityMarket.marketCap + executions.capitalMarkets[0].netProceeds, 4);
+    expect(v.priorSharePrice).toBeLessThan(state.equityMarket.sharePrice);
+    expect(v.epsTtmOpening * next.equityMarket.sharesOutstanding)
+      .toBeCloseTo(state.equityMarket.epsTtm * sharesBefore, 5);
     expect(next.equityMarket.sharesOutstanding).toBeGreaterThan(sharesBefore);
     expect(next.equityMarket.sharePrice).toBeGreaterThan(0);
     expect(next.equityMarket.marketCap).toBeCloseTo(

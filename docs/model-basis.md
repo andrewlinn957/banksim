@@ -122,3 +122,13 @@ The `originateBorrowerLoan` engine action creates a separately identified borrow
 
 ### IFRS 9 derecognition and modification fees
 The `derecognizeLoanCohort` action requires an explicit assessment that the contractual cash-flow rights have expired or that a transfer qualifies for derecognition. It removes the loan's gross amortised cost, books sale proceeds net of transaction costs, and allows the ordinary loss allowance close to release the old ECL. Its recorded gain/loss is therefore stated before that allowance release. New assets are originated separately at their initial fair values. The engine does not infer derecognition from a 10% cash-flow-change heuristic (which applies to liabilities, not financial assets). For continuing modifications, qualifying fees and incremental costs adjust the gross carrying amount and are amortised at a newly calculated prospective yield; original EIR and origination SICR references are retained for the IFRS 9 5.4.3 remeasurement.
+
+## Share price and investor expectations
+
+The opening quote uses the same valuation as subsequent closes. Investors estimate annual interest on booked balances, loan fees, expected credit and workout costs, fixed and servicing expenses, the cost of replacing maturing principal, taxes and AT1 coupons. They assume a stable book with no trading gains. The estimate uses no future draws and adds no entries to reported income or trailing EPS.
+
+The following defaults are gameplay assumptions. The initial 15% earnings uncertainty gives way to observed variability over twelve months. A surprise adds 25% of its relative size on the upside and 75% on the downside. At most 55% of earnings above the required return persist in the valuation. Spreads, capital pressure and shortfalls against 100% LCR or NSFR increase the required return.
+
+For an ordinary monthly close, the price absorbs 35% of the change in log fair value and closes 18% of the remaining log gap. An independent seeded sentiment draw has 4% monthly log volatility and a correction for the mean of the exponential. The normal price collar then applies. Issuance first adds only net cash to market capitalisation and divides by the enlarged share count. A failed bank immediately falls to 25% of the lower of its previous quote and stressed value, subject to the 5p floor.
+
+The Share price report separates fundamental repricing and sentiment. The run export records both as log returns before the trading limit. Strategy calibration measures changes in the quoted price and excludes dividends.

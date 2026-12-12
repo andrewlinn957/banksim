@@ -1,3 +1,4 @@
+import { initialiseSharePrice } from '../engine/sharePrice';
 import { simulationMath } from '../engine/portableMath';
 import { securityEcl } from '../engine/securityImpairment';
 import {
@@ -311,11 +312,11 @@ const risk: RiskState = {
 
 const equityMarket: EquityMarketState = {
   sharesOutstanding: 1e9,
-  sharePrice: 0.74,
-  marketCap: 0.74e9,
-  epsTtm: 0.085,
-  peMultiple: 8.7,
-  fairValuePerShare: 0.74,
+  // Filled from the seeded balance sheet after the opening risk assessment.
+  sharePrice: 0,
+  marketCap: 0,
+  epsTtm: 0,
+  peMultiple: 0,
 };
 
 const status: SimulationStatus = {
@@ -454,16 +455,12 @@ export const createSeededInitialState = ({
   });
 
   initializeOpeningSupervisoryAssessments(state, config);
-  const openingCommonEquity = state.financial.capital.cet1 + state.financial.capital.accumulatedOCI;
-  state.equityMarket.bookValuePerShare = openingCommonEquity / state.equityMarket.sharesOutstanding;
-  state.equityMarket.priceToBook = state.equityMarket.bookValuePerShare > 0
-    ? state.equityMarket.sharePrice / state.equityMarket.bookValuePerShare
-    : 0;
   const riskMetrics = calculateRiskMetrics({ state, config });
   state.behaviour.fundingConfidenceScore = riskMetrics.fundingConfidenceScore;
   state.behaviour.fundingConfidenceState = riskMetrics.fundingConfidenceState;
   state.behaviour.confidenceUpgradeProgressMonths = 0;
   state.risk = { ...state.risk, riskMetrics, compliance: evaluateCompliance(riskMetrics, config.riskLimits) };
+  initialiseSharePrice(state, config);
   return state;
 };
 

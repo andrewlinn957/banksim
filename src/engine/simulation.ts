@@ -21,7 +21,9 @@ import { createBorrowerLoan } from './borrowerServicing';
  * Most helpers in this file mutate `state` in-place and append human-readable `SimulationEvent`s.
  */
 import { BankState, ContractualMaturityBucket, InterestRateHedge } from '../domain/bankState';
-import type { PeriodFlowDiagnostics, ShareValuationDiagnostics } from '../domain/periodFlows';
+import { ensureEquityMarketState, updateSharePrice } from './sharePrice';
+export { updateSharePrice } from './sharePrice';
+import type { PeriodFlowDiagnostics } from '../domain/periodFlows';
 import { BalanceSheet, BalanceSheetItem } from '../domain/balanceSheet';
 import {
   AssetProductType,
@@ -460,41 +462,6 @@ const ensureLoanPipelineState = (state: BankState, productType: AssetProductType
 const getTotalEquity = (state: BankState): number =>
   state.financial.capital.cet1 + state.financial.capital.at1 + state.financial.capital.accumulatedOCI;
 
-const getCommonEquity = (state: BankState): number =>
-  state.financial.capital.cet1 + state.financial.capital.accumulatedOCI;
-
-const ensureEquityMarketState = (state: BankState, config: SimulationConfig): void => {
-  const model = config.behaviour.sharePriceModel;
-  const priceFloor = Math.max(1e-4, model?.priceFloor ?? 0.05);
-  const epsFloor = model?.epsFloor ?? 0.02;
-  const peNeutral = model?.peNeutral ?? 8;
-  const peMin = model?.peMin ?? 3;
-  const peMax = model?.peMax ?? 16;
-
-  const sharesOutstanding = Math.max(1, state.equityMarket?.sharesOutstanding ?? 1e9);
-  const epsTtm = Number.isFinite(state.equityMarket?.epsTtm)
-    ? (state.equityMarket?.epsTtm ?? epsFloor)
-    : epsFloor;
-  const peMultiple = clamp(state.equityMarket?.peMultiple ?? peNeutral, peMin, peMax);
-  const fallbackPrice = Math.max(priceFloor, peNeutral * Math.max(epsFloor, epsTtm));
-  const sharePrice = Math.max(priceFloor, state.equityMarket?.sharePrice ?? fallbackPrice);
-  const marketCap = sharePrice * sharesOutstanding;
-  const bookValuePerShare = getCommonEquity(state) / sharesOutstanding;
-  const priceToBook = bookValuePerShare > 0 ? sharePrice / bookValuePerShare : 0;
-
-  state.equityMarket = {
-    ...state.equityMarket,
-    sharesOutstanding,
-    sharePrice,
-    marketCap,
-    epsTtm,
-    peMultiple,
-    bookValuePerShare,
-    priceToBook,
-    fairValuePerShare: Math.max(priceFloor, state.equityMarket?.fairValuePerShare ?? sharePrice),
-  };
-};
-
 /**
  * Applies a cash delta (positive=inflow, negative=outflow).
  *
@@ -775,8 +742,16 @@ const settleCapitalMarketsBookbuild = (
     state.financial.capital.cet1 += book.netProceeds;
     cash.balance += book.netProceeds;
     const issuePrice = Math.max(1e-6, book.issuePrice ?? state.equityMarket.sharePrice);
-    state.equityMarket.sharesOutstanding += book.grossProceeds / issuePrice;
-    state.equityMarket.marketCap = state.equityMarket.sharePrice * state.equityMarket.sharesOutstanding;
+    // Ex-issue market value increases only by the cash received after fees.
+    // Restate the forward estimate per new share, preserving historical EPS.
+    const equity = state.equityMarket;
+    const priorShares = equity.sharesOutstanding;
+    equity.sharesOutstanding += book.grossProceeds / issuePrice;
+    equity.fairValuePerShare = ((equity.fairValuePerShare ?? equity.sharePrice) * priorShares + book.netProceeds) / equity.sharesOutstanding;
+    equity.marketCap += book.netProceeds;
+    equity.sharePrice = equity.marketCap / equity.sharesOutstanding;
+    equity.epsTtm = (equity.smoothedAnnualisedEps ?? equity.epsTtm) * priorShares / equity.sharesOutstanding;
+    equity.smoothedAnnualisedEps = equity.epsTtm;
   } else if (definition.settlement.kind === 'at1') {
     const oldBalance = Math.max(0, state.financial.capital.at1);
     const oldCoupon = state.capitalMarkets.at1CouponRateAnnual ?? config.riskLimits.capitalPolicy.at1CouponRateAnnual;
@@ -2538,236 +2513,6 @@ export const applyCapitalPolicyDistributions = (
     at1CouponsPaid,
     requestedDividendRatio,
     effectiveDividendRatio,
-  };
-};
-
-export const updateSharePrice = (
-  state: BankState,
-  config: SimulationConfig,
-  dtMonths: number
-): ShareValuationDiagnostics | null => {
-  ensureEquityMarketState(state, config);
-  const model = config.behaviour.sharePriceModel;
-  if (!model) return null;
-
-  const months = Math.max(1, Math.round(dtMonths));
-  const epsSmoothing = clamp(model.epsSmoothingMonthly, 0, 1);
-  const meanReversion = clamp(model.meanReversionSpeedMonthly, 0, 1);
-  const maxMonthlyMove = clamp(model.maxMonthlyMove ?? 0.18, 0.02, 0.6);
-  const epsAlpha = 1 - simulationMath.pow(1 - epsSmoothing, months);
-  const kappa = 1 - simulationMath.pow(1 - meanReversion, months);
-
-  const shares = Math.max(1, state.equityMarket.sharesOutstanding);
-  const commonEquity = getCommonEquity(state);
-  const bvps = commonEquity / shares;
-  // Capital issues execute before period accrual, so the closing share count applies
-  // throughout this simulated period. Unknown pre-save history is never backfilled.
-  const commonIncome = state.financial.incomeStatement.netIncome - (state.financial.incomeStatement.at1CouponExpense ?? 0);
-  const annualisedEps = (commonIncome * MONTHS_IN_YEAR) / (shares * months);
-  const epsTtmOpening = state.equityMarket.smoothedAnnualisedEps ?? state.equityMarket.epsTtm;
-  const epsTtm = epsTtmOpening * (1 - epsAlpha) + annualisedEps * epsAlpha;
-  const earningsHistory = (state.equityMarket.earningsHistory ?? []).map(observation => ({ ...observation }));
-  earningsHistory.push({ months, netIncome: state.financial.incomeStatement.netIncome, commonIncome, shares });
-  let excessMonths = earningsHistory.reduce((sum, observation) => sum + observation.months, 0) - MONTHS_IN_YEAR;
-  while (excessMonths > 0 && earningsHistory.length) {
-    const oldest = earningsHistory[0];
-    if (oldest.months <= excessMonths) {
-      excessMonths -= oldest.months;
-      earningsHistory.shift();
-    } else {
-      // Multi-month steps have no intra-period earnings path: allocate their total pro rata.
-      const retainedFraction = (oldest.months - excessMonths) / oldest.months;
-      oldest.netIncome *= retainedFraction;
-      oldest.commonIncome *= retainedFraction;
-      oldest.months -= excessMonths;
-      excessMonths = 0;
-    }
-  }
-  const trailingEarningsMonths = earningsHistory.reduce((sum, observation) => sum + observation.months, 0);
-  const trailingNetIncome = earningsHistory.reduce((sum, observation) => sum + observation.netIncome, 0);
-  const trailingCommonIncome = earningsHistory.reduce((sum, observation) => sum + observation.commonIncome, 0);
-  const trailingWeightedAverageShares = earningsHistory.reduce((sum, observation) => sum + observation.shares * observation.months, 0) / trailingEarningsMonths;
-  const trailingEps = trailingEarningsMonths >= MONTHS_IN_YEAR ? trailingCommonIncome / trailingWeightedAverageShares : null;
-  const meanAnnualisedEps = earningsHistory.reduce((sum, observation) => sum + observation.commonIncome * MONTHS_IN_YEAR / observation.shares, 0) / trailingEarningsMonths;
-  const variance = earningsHistory.reduce((sum, observation) => sum + observation.months * simulationMath.pow(observation.commonIncome * MONTHS_IN_YEAR / (observation.shares * observation.months) - meanAnnualisedEps, 2), 0) / trailingEarningsMonths;
-  const earningsVolatility = simulationMath.sqrt(variance) / Math.max(model.epsFloor, Math.abs(meanAnnualisedEps));
-  const earningsDownsideSurprise = Math.max(0, epsTtmOpening - annualisedEps) / Math.max(model.epsFloor, Math.abs(epsTtmOpening));
-  const earningsUncertainty = earningsVolatility + earningsDownsideSurprise;
-  const earningsPersistence = 1 / (1 + (model.abnormalEarningsPersistenceSensitivity ?? 1) * earningsUncertainty);
-
-  const cet1Headroom = state.risk.riskMetrics.cet1Ratio - state.risk.riskMetrics.cet1Requirement;
-  const leverageHeadroom = state.risk.riskMetrics.leverageRatio - config.riskLimits.minLeverageRatio;
-  // Softsign preserves marginal differentiation beyond the old +/-1 cut-offs.
-  const smoothScore = (signal: number): number => signal / (1 + Math.abs(signal));
-  const capitalSignal = 0.7 * (cet1Headroom / Math.max(1e-6, model.capitalCet1Scale)) +
-    0.3 * (leverageHeadroom / Math.max(1e-6, model.capitalLeverageScale));
-  const capitalScore = smoothScore(capitalSignal);
-  const creditSpreadPremium = (model.creditSpreadEquityBeta ?? 1.5) * (state.market.creditSpread - model.macroCreditSpreadNeutral);
-  const uncertaintyPremium = (model.earningsUncertaintyPremium ?? 0.03) * earningsUncertainty / (1 + earningsUncertainty);
-  const capitalRiskPremium = (model.capitalShortfallPremium ?? 0.04) * Math.max(0, -capitalScore);
-  const costOfEquity = clamp(model.costOfEquity + creditSpreadPremium + uncertaintyPremium + capitalRiskPremium,
-    model.costOfEquityMin ?? 0.06, model.costOfEquityMax ?? 0.25);
-  const roeProxy = bvps > 0 ? epsTtm / bvps : -1;
-  const profitabilitySignal = (roeProxy - costOfEquity) / Math.max(1e-6, model.roeScale);
-  const profitabilityScore = smoothScore(profitabilitySignal);
-  const macroSignal = 0.5 * (state.market.gdpGrowthMoM / Math.max(1e-6, model.macroGdpScale)) -
-    0.3 * ((state.market.unemploymentRate - model.macroUnemploymentNeutral) / Math.max(1e-6, model.macroUnemploymentScale)) -
-    0.2 * ((state.market.creditSpread - model.macroCreditSpreadNeutral) / Math.max(1e-6, model.macroCreditSpreadScale));
-  const macroScore = smoothScore(macroSignal);
-  const franchiseSignal = (state.behaviour.depositFranchiseStrength - model.franchiseNeutral) / Math.max(1e-6, model.franchiseScale);
-  const franchiseScore = smoothScore(franchiseSignal);
-
-  const weightedProfitability = model.profitabilityWeight * profitabilityScore;
-  const weightedCapital = model.capitalWeight * capitalScore;
-  const weightedMacro = model.macroWeight * macroScore;
-  const weightedFranchise = model.franchiseWeight * franchiseScore;
-  const rawScore = weightedProfitability + weightedCapital + weightedMacro + weightedFranchise;
-  const weightDenom = Math.max(
-    1e-9,
-    Math.abs(model.profitabilityWeight) +
-      Math.abs(model.capitalWeight) +
-      Math.abs(model.macroWeight) +
-      Math.abs(model.franchiseWeight)
-  );
-  const normalizedScore = rawScore / weightDenom;
-
-  const peMultiple = clamp(
-    model.peNeutral * simulationMath.exp(model.peScoreSensitivity * normalizedScore),
-    model.peMin,
-    model.peMax
-  );
-  const pbMultiple = clamp(
-    model.pbNeutral * simulationMath.exp((model.pbScoreSensitivity ?? model.peScoreSensitivity) * normalizedScore),
-    model.pbMin ?? 0.2,
-    model.pbMax ?? 1.8
-  );
-  const normalEarnings = Math.max(0, bvps * costOfEquity);
-  const persistentEps = epsTtm - (1 - earningsPersistence) * Math.max(0, epsTtm - normalEarnings);
-  const stressedEarningsBase =
-    persistentEps >= model.epsFloor
-      ? persistentEps
-      : model.epsFloor * clamp(0.4 + persistentEps / Math.max(1e-6, model.epsFloor), 0.05, 0.4);
-  // A higher required return reduces the earnings component directly as well as the ROE score.
-  const discountRateFactor = model.costOfEquity / costOfEquity;
-  const earningsValue = peMultiple * stressedEarningsBase * discountRateFactor;
-  const metrics = state.risk.riskMetrics;
-  const cet1Target = Math.max(metrics.cet1Requirement, metrics.internalCet1TargetRatio ?? metrics.cet1Requirement);
-  const leverageTarget = Math.max(config.riskLimits.minLeverageRatio, metrics.internalLeverageTargetRatio ?? 0,
-    metrics.leverageApplicableThresholdRate ?? 0);
-  // Regulatory capital headroom is a valuation proxy, not legally distributable reserves.
-  const distributableCapitalProxy = Math.max(0, Math.min(commonEquity,
-    (metrics.cet1Ratio - cet1Target) * metrics.rwa,
-    (metrics.leverageRatio - leverageTarget) * metrics.leverageExposure));
-  const excessCapitalPerShare = distributableCapitalProxy / shares;
-  const bookValue = bvps > 0 ? excessCapitalPerShare + pbMultiple * (bvps - excessCapitalPerShare) : model.priceFloor;
-  const earningsWeightBase = Math.max(0, model.earningsValuationWeight ?? 0.45);
-  const bookWeightBase = Math.max(0, model.bookValuationWeight ?? 0.55);
-  const earningsReliability = clamp((epsTtm + model.epsFloor) / Math.max(1e-6, model.epsFloor * 2), 0.2, 1) /
-    (1 + earningsUncertainty);
-  const earningsWeight = earningsWeightBase * earningsReliability;
-  const bookWeight = bookWeightBase + earningsWeightBase * (1 - earningsReliability);
-  const fairValueBeforeStress =
-    (earningsValue * earningsWeight + bookValue * bookWeight) / Math.max(1e-9, earningsWeight + bookWeight);
-  const hardCapitalBreach =
-    state.risk.compliance.cet1Breached ||
-    state.risk.compliance.leverageBreached ||
-    state.risk.riskMetrics.cet1Ratio < config.riskLimits.minCet1Ratio;
-  const capitalDiscount = hardCapitalBreach ? clamp(1 - (model.capitalBreachDiscount ?? 0.35), 0.25, 1) : 1;
-  const failureDiscount = state.status.hasFailed ? clamp(model.failurePriceFactor ?? 0.25, 0.05, 1) : 1;
-  const fairPrice = Math.max(model.priceFloor, fairValueBeforeStress * capitalDiscount * failureDiscount);
-  const prevPrice = Math.max(model.priceFloor, state.equityMarket.sharePrice);
-  const unconstrainedPrice = Math.max(
-    model.priceFloor,
-    prevPrice * simulationMath.exp(kappa * simulationMath.log(Math.max(model.priceFloor, fairPrice) / prevPrice))
-  );
-  const moveLimit = simulationMath.pow(1 + maxMonthlyMove, months);
-  const sharePrice = Math.max(
-    model.priceFloor,
-    clamp(unconstrainedPrice, prevPrice / moveLimit, prevPrice * moveLimit)
-  );
-
-  state.equityMarket = {
-    ...state.equityMarket,
-    epsTtm,
-    smoothedAnnualisedEps: epsTtm,
-    trailingEps,
-    trailingEarningsMonths,
-    trailingNetIncome,
-    trailingCommonIncome,
-    trailingWeightedAverageShares,
-    earningsHistory,
-    peMultiple,
-    bookValuePerShare: bvps,
-    priceToBook: bvps > 0 ? sharePrice / bvps : 0,
-    fairValuePerShare: fairPrice,
-    sharePrice,
-    marketCap: sharePrice * shares,
-  };
-
-  return {
-    gdpGrowthMoM: state.market.gdpGrowthMoM,
-    unemploymentRate: state.market.unemploymentRate,
-    creditSpread: state.market.creditSpread,
-    epsTtmOpening,
-    annualisedEps,
-    epsAlpha,
-    epsTtm,
-    bvps,
-    roeProxy,
-    costOfEquity,
-    baseCostOfEquity: model.costOfEquity,
-    creditSpreadPremium,
-    uncertaintyPremium,
-    capitalRiskPremium,
-    profitabilitySignal,
-    capitalSignal,
-    macroSignal,
-    franchiseSignal,
-    trailingEps,
-    trailingEarningsMonths,
-    trailingNetIncome,
-    trailingCommonIncome,
-    trailingWeightedAverageShares,
-    earningsVolatility,
-    earningsDownsideSurprise,
-    earningsUncertainty,
-    earningsPersistence,
-    persistentEps,
-    discountRateFactor,
-    distributableCapitalProxy,
-    excessCapitalPerShare,
-    quotedPeTtm: trailingEps !== null && trailingEps > 0 ? sharePrice / trailingEps : null,
-    profitabilityScore,
-    cet1Headroom,
-    leverageHeadroom,
-    capitalScore,
-    macroScore,
-    franchiseStrength: state.behaviour.depositFranchiseStrength,
-    franchiseScore,
-    weightedProfitability,
-    weightedCapital,
-    weightedMacro,
-    weightedFranchise,
-    rawWeightedScore: rawScore,
-    scoreWeightDenominator: weightDenom,
-    normalizedScore,
-    modelPe: peMultiple,
-    modelPb: pbMultiple,
-    stressedEarningsBase,
-    earningsValue,
-    bookValue,
-    earningsReliability,
-    earningsWeight,
-    bookWeight,
-    fairValueBeforeStress,
-    capitalDiscount,
-    failureDiscount,
-    fairValue: fairPrice,
-    priorSharePrice: prevPrice,
-    unconstrainedSharePrice: unconstrainedPrice,
-    moveLimitFactor: moveLimit,
-    sharePrice,
-    quotedPe: epsTtm > 0 ? sharePrice / epsTtm : null,
   };
 };
 
