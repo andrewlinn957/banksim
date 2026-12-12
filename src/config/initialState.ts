@@ -442,8 +442,9 @@ export const createSeededInitialState = ({
 
   state.financial.balanceSheet.items.forEach((item) => {
     if (!item.security) return;
-    item.security.valuationReferenceYield =
-      item.productType === AssetProductType.Gilts ? giltYields.y5 : state.market.riskFreeLong;
+    // Match the parallel yield used by applySecuritiesValuation. The individual
+    // purchase tenors determine coupons and duration, not the shock reference.
+    item.security.valuationReferenceYield = state.market.riskFreeLong;
     item.security.amortisedCost = item.balance;
     item.security.lossAllowance = securityEcl(item, config);
     if (item.security.classification === 'FVOCI') {

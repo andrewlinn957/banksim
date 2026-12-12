@@ -25,10 +25,10 @@ async function waitForServer() {
   throw new Error('Preview server unavailable');
 }
 
-async function seedDatabase(page: Page, data: string | number[]) {
+async function seedDatabase(page: Page, data: string | number[], count = 121) {
   await page.route('**/legacy-fixture', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Fixture</title>' }));
   await page.goto(url + 'legacy-fixture');
-  await page.evaluate(data => new Promise<void>((resolve, reject) => {
+  await page.evaluate(({ data, count }) => new Promise<void>((resolve, reject) => {
     const legacy = typeof data === 'string';
     const req = indexedDB.open('banksim-browser-saves', legacy ? 1 : 2);
     req.onupgradeneeded = () => {
@@ -43,12 +43,12 @@ async function seedDatabase(page: Page, data: string | number[]) {
       if (typeof data === 'string') store.put(data, 'active');
       else {
         store.put(new Uint8Array(data).buffer, 'replay');
-        store.put({ format: 2, replay: true, commit: 'production-fixture', count: 121 }, 'active');
+        store.put({ format: 2, replay: true, commit: 'production-fixture', count }, 'active');
       }
       tx.oncomplete = () => { db.close(); resolve(); };
       tx.onabort = () => { db.close(); reject(tx.error); };
     };
-  }), data);
+  }), { data, count });
 }
 
 async function storedReplay(page: Page) {
@@ -90,6 +90,33 @@ try {
   let portable: Buffer | undefined;
   const legacyBrowser = await chromium.launch();
   try {
+    // Reconstruct a real pre-contract journal from its immutable engine, then
+    // continue with the new rules and verify the mixed history after reload.
+    const v1 = REPLAY_ENGINE_ARCHIVES['banksim-portable-math-v1'];
+    const previous = await import(pathToFileURL(resolve('dist/replay-engines', v1.file)).href);
+    const oldPrepared = previous.prepareScenarioSession('wholesale-funding-reliance', { seed: 42 });
+    const oldController = new previous.SimulationController(oldPrepared.config);
+    const oldStart = previous.createPlayerSessionState({
+      prepared: oldPrepared, controller: oldController, scenarioId: 'wholesale-funding-reliance',
+      runId: 'prior-engine', safetyPause: false,
+    });
+    const oldClose = previous.closePlayerSessionMonth(oldStart, oldController);
+    assert(oldClose.accepted);
+    const oldSave = await previous.createReplaySave(oldClose.session, [
+      await previous.canonicalBankStateHash(oldStart.bankState),
+      await previous.canonicalBankStateHash(oldClose.session.bankState),
+    ]);
+    const archivedPage = await legacyBrowser.newPage();
+    await seedDatabase(archivedPage, Array.from(new Uint8Array(await previous.compressReplaySave(oldSave))), 2);
+    await archivedPage.goto(url);
+    await confirmSaved(archivedPage, 1, false);
+    await archivedPage.getByLabel('Advance time').selectOption('month');
+    await archivedPage.getByRole('button', { name: '▶ Run', exact: true }).click();
+    await confirmSaved(archivedPage, 2, false);
+    await archivedPage.reload();
+    console.log('ARCHIVED_CONTINUATION ' + JSON.stringify(await confirmSaved(archivedPage, 2, false)));
+    await archivedPage.close();
+
     const page = await legacyBrowser.newPage();
     page.on('console', m => { if (m.text().includes('Replay save verification')) console.log('BROWSER_DEBUG ' + m.text()); });
     await seedDatabase(page, encodePlayerSessionState(first.session));

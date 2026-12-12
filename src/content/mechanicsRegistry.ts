@@ -141,7 +141,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     category: 'Customers',
     title: 'Fixed-term savings',
     plainDescription:
-      'You set a fixed-term savings rate and a term of one, two, or three years. New balances stay in a contractual maturity bucket until they mature.',
+      'You set a fixed-term savings rate and a term of one, two, or three years. A run can withdraw savings early. The game reduces future repayments across all outstanding maturities in proportion to the amounts paid out.',
     whyItMatters:
       'Fixed-term savings give the bank more stable funding. They also create a future maturity wall and lock in the deposit rate for longer.',
     driverSummary: [
@@ -166,8 +166,8 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     driverSummary: [
       'The game compares your loan rate with the market rate.',
       'Selectivity uses a scale from 0 to 1. A value of 0 is loose. A value of 1 is tight.',
-      'Demand changes with the economy and the price gap.',
-      'Approved loans first become commitments. Customers then draw the loans if the bank has cash.',
+      'Demand falls to zero if you price far enough above the market. Such offers also lose renewals.',
+      'Customers keep their approved rate and mortgage terms when they draw later. Undrawn offers expire after six monthly closes, including the approval month.',
     ],
     formula: 'Loan price gap = your loan rate - market loan rate',
     relatedMetrics: [metric('Approvals'), metric('Undrawn commitments'), metric('Loan balance'), metric('Net interest income')],
@@ -184,7 +184,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     driverSummary: [
       'The LTV limit applies to new mortgage business.',
       'Higher LTV loans are more exposed to a fall in house prices.',
-      'A longer fixed period makes mortgage cash flows stay fixed for longer.',
+      'After the last fixed payment, the remaining mortgage balance tracks the market mortgage rate each month.',
       'Long fixed periods can make EVE more sensitive to a rise in rates.',
     ],
     formula: 'LTV = mortgage amount / property value',
@@ -219,7 +219,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
       'Reserves give immediate liquidity. Gilts can add yield but create fair-value and interest-rate risk. Long-duration gilts create more EVE risk.',
     driverSummary: [
       'Purchases use a 2-, 5- or 10-year maturity; sales are proportional across holdings and limited by unencumbered gilts. There is no automatic target-share rebalancing.',
-      'Unencumbered reserves and eligible gilts can count as HQLA.',
+      'New gilts earn their own coupon from the purchase month. At maturity you receive the final coupon and the face value in cash. Unencumbered reserves and eligible gilts can count as HQLA.',
       'Encumbered gilts do not count as available HQLA.',
       'Longer gilt duration increases the balance-sheet response to a rate shock.',
     ],

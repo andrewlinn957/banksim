@@ -73,7 +73,7 @@ export interface LoanCohort {
   geography?: LoanGeography;
   /** Representative LTV for mortgage cohorts. Undefined for non-mortgage lending. */
   ltv?: number;
-  /** Representative initial fixed-rate period for mortgages. */
+  /** Mortgage age at the end of the current fix, including pre-game seasoning. */
   fixedPeriodMonths?: number;
 }
 

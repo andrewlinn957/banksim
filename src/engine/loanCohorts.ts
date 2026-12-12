@@ -1,4 +1,5 @@
 import { simulationMath } from './portableMath';
+import { extremePriceTakeUp, mortgageOriginationRisk } from './loanPricing';
 import { cohortEcl, workoutRecoveryEstimator, workoutPresentValue } from './impairment';
 import { pociBalances, stepPociAssets } from './poci';
 import { serviceBorrowerLoan } from './borrowerServicing';
@@ -373,18 +374,37 @@ const normaliseGeography = (
   geography: LoanGeography | undefined
 ): LoanGeography => canonicalLoanGeography(geography, cohortId);
 
+// The opening book is assumed to have refixed at each two-year anniversary.
+// Record the next expiry once so the remaining period runs down across closes.
+const openingMortgageFixEndAge = (age: number): number => age + 24 - age % 24;
+
+export const remainingMortgageFixMonths = (cohort: LoanCohort): number => {
+  const remaining = Math.max(0, cohort.termMonths - cohort.ageMonths);
+  // Explicit borrower and modified contracts specify their own fixed cash flows.
+  if (cohort.borrowerId || cohort.originalEffectiveInterestRate !== undefined) return remaining;
+  // Older saves omitted the opening fix. Their non-positive IDs encode age at
+  // game start. Loans booked in play without a recorded fix use two years.
+  const endAge = cohort.fixedPeriodMonths ?? (cohort.cohortId <= 0
+    ? openingMortgageFixEndAge(-cohort.cohortId)
+    : cohort.originationStep === undefined ? cohort.termMonths : 24);
+  return clamp(endAge - cohort.ageMonths, 0, remaining);
+};
+
 export const upsertOriginationCohort = (args: {
   state: BankState;
   config: SimulationConfig;
   productType: ProductType;
-  cohortId: number;
+  /** An explicit ID is a preference only. Never overwrite an existing contract. */
+  cohortId?: number;
+  maxLtv?: number;
+  fixedPeriodMonths?: number;
   principal: number;
   annualInterestRate: number;
   termMonths?: number;
   annualPd: number;
   lgd: number;
 }): number => {
-  const { state, config, productType, cohortId } = args;
+  const { state, config, productType } = args;
   if (!isLoanProduct(productType)) return 0;
 
   const principal = Math.max(0, args.principal);
@@ -400,52 +420,39 @@ export const upsertOriginationCohort = (args: {
   if (termMonths <= 0) throw new Error(`Invalid termMonths for origination: ${termMonths}`);
 
   const cohorts = getLoanCohortsArray(state, productType);
-  const existing = cohorts.find((c) => c.cohortId === cohortId);
+  // Renewals and new draws share a product ledger. A month number can
+  // already belong to an opening cohort, a renewal or another draw.
+  const cohortId = args.cohortId !== undefined && !cohorts.some(c => c.cohortId === args.cohortId)
+    ? args.cohortId : nextCohortId(cohorts);
 
   if (!cash) {
     throw new Error('Missing cash line item; cannot originate loans');
   }
   cash.balance -= fundedPrincipal;
 
-  if (existing) {
-    const w0 = Math.max(0, existing.outstandingPrincipal);
-    const w1 = fundedPrincipal;
-    const w = w0 + w1;
-    existing.outstandingPrincipal += fundedPrincipal;
-    existing.originalPrincipal += fundedPrincipal;
-    existing.annualInterestRate = w > 0 ? (existing.annualInterestRate * w0 + args.annualInterestRate * w1) / w : args.annualInterestRate;
-    existing.sicrReferenceAnnualPd = w > 0 ? ((existing.sicrReferenceAnnualPd ?? existing.annualPd) * w0 + args.annualPd * w1) / w : args.annualPd;
-    existing.annualPd = w > 0 ? (existing.annualPd * w0 + args.annualPd * w1) / w : args.annualPd;
-    existing.lgd = w > 0 ? (existing.lgd * w0 + args.lgd * w1) / w : args.lgd;
-    existing.termMonths = Math.max(existing.termMonths, termMonths);
-    existing.ageMonths = Math.min(existing.ageMonths, 0);
-    const baseAffordability = existing.affordabilityIndex ?? 1;
-    existing.affordabilityIndex = clamp((baseAffordability * w0 + 1 * w1) / Math.max(1e-9, w), 0.5, 3);
-    existing.renewalCount = existing.renewalCount ?? 0;
-    existing.stage = normaliseStage(existing.stage);
-    existing.sector = normaliseSector(productType, cohortId, existing.sector);
-    existing.geography = normaliseGeography(cohortId, existing.geography);
-  } else {
-    cohorts.push({
-      productType,
-      cohortId,
-      originationStep: state.time.step + 1,
-      originalPrincipal: fundedPrincipal,
-      outstandingPrincipal: fundedPrincipal,
-      annualInterestRate: Math.max(0, args.annualInterestRate),
-      termMonths,
-      ageMonths: 0,
-      annualPd: Math.max(0, args.productType === AssetProductType.Mortgages ? args.annualPd * (1 + Math.max(0, (state.behaviour.mortgagePolicy?.maxLtv ?? .85) - .75) * 1.6) : args.annualPd),
-      lgd: args.productType === AssetProductType.Mortgages ? clamp(args.lgd + Math.max(0, (state.behaviour.mortgagePolicy?.maxLtv ?? .85) - .75) * .8, 0, .95) : clamp(args.lgd, 0, 1),
-      ltv: args.productType === AssetProductType.Mortgages ? (state.behaviour.mortgagePolicy?.maxLtv ?? .85) : undefined,
-      fixedPeriodMonths: args.productType === AssetProductType.Mortgages ? (state.behaviour.mortgagePolicy?.fixedPeriodMonths ?? 24) : undefined,
-      affordabilityIndex: 1,
-      renewalCount: 0,
-      stage: 'stage1',
-      sector: normaliseSector(productType, cohortId, undefined),
-      geography: normaliseGeography(cohortId, undefined),
-    });
-  }
+  const mortgage = productType === AssetProductType.Mortgages;
+  const ltv = mortgage ? args.maxLtv ?? state.behaviour.mortgagePolicy?.maxLtv ?? .85 : undefined;
+  const risk = ltv === undefined
+    ? { annualPd: Math.max(0, args.annualPd), lgd: clamp(args.lgd, 0, 1) }
+    : mortgageOriginationRisk(args.annualPd, args.lgd, ltv);
+  cohorts.push({
+    productType,
+    cohortId,
+    originationStep: state.time.step + 1,
+    originalPrincipal: fundedPrincipal,
+    outstandingPrincipal: fundedPrincipal,
+    annualInterestRate: Math.max(0, args.annualInterestRate),
+    termMonths,
+    ageMonths: 0,
+    ...risk,
+    ltv,
+    fixedPeriodMonths: mortgage ? args.fixedPeriodMonths ?? state.behaviour.mortgagePolicy?.fixedPeriodMonths ?? 24 : undefined,
+    affordabilityIndex: 1,
+    renewalCount: 0,
+    stage: 'stage1',
+    sector: normaliseSector(productType, cohortId, undefined),
+    geography: normaliseGeography(cohortId, undefined),
+  });
 
   cleanCohorts(cohorts);
   syncLoanBalancesFromCohorts(state);
@@ -564,7 +571,7 @@ export const updateCohortStage = (cohort: LoanCohort, config: SimulationConfig):
   return 'stage1';
 };
 
-const getLoanBenchmarkRate = (state: BankState, productType: ProductType): number => {
+export const getLoanBenchmarkRate = (state: BankState, productType: ProductType): number => {
   const benchmark = PRODUCTS[productType]?.behaviour?.loanBenchmark;
   if (benchmark === 'mortgage') return state.market.competitorMortgageRate;
   if (benchmark === 'consumer') return state.market.competitorConsumerLoanRate;
@@ -653,6 +660,7 @@ const compactRenewalAdds = (cohorts: LoanCohort[]): LoanCohort[] => {
     const sector = cohort.sector ?? fallbackSectorForProduct(cohort.productType);
     const geography = cohort.geography ?? fallbackGeographyForCohort(cohort.cohortId);
     const key = [cohort.productType, cohort.stage, cohort.termMonths, sector, geography,
+      cohort.ltv, cohort.fixedPeriodMonths,
       cohort.arrears ? 'overdue' : 'current', cohort.daysPastDue ?? 0,
       cohort.originalEffectiveInterestRate ?? 'standard',
       cohort.borrowerId ?? 'portfolio'].join('|');
@@ -986,6 +994,8 @@ export const stepLoanCohorts = (args: {
       const offeredRate = findItem(state, productType)?.interestRate ?? benchmarkRate;
       const underwritingTightness = clamp(state.behaviour.underwritingTightness?.[productType] ?? 0, 0, 1);
       const adverseConfig = getAdverseSelectionLifecycleConfig(config);
+      const renewalTakeUp = extremePriceTakeUp(offeredRate, benchmarkRate,
+        config.behaviour.loanPipelineByProduct?.[productType]?.pricingSensitivity ?? 20);
       const affordabilityConfig = getAffordabilityConfig(config, productType);
       const refinanceConfig = getRefinanceConfig(config, productType);
       const workoutConfig = getWorkoutConfig(config);
@@ -1026,6 +1036,11 @@ export const stepLoanCohorts = (args: {
         validateCohort(cohort, maxTermMonths);
 
         const remainingMonths = cohort.termMonths - cohort.ageMonths;
+        // A 24-month fix earns 24 contractual coupons. Starting with coupon
+        // 25 the remaining principal amortises at the prevailing market rate.
+        if (productType === AssetProductType.Mortgages && remainingMortgageFixMonths(cohort) === 0) {
+          cohort.annualInterestRate = Math.max(0, benchmarkRate);
+        }
         const r = cohort.annualInterestRate / MONTHS_IN_YEAR;
         const openingGross = cohort.outstandingPrincipal;
         const manualArrears = !cohort.borrowerId && (cohort.daysPastDue ?? 0) > 0;
@@ -1122,7 +1137,7 @@ export const stepLoanCohorts = (args: {
           cohort.ageMonths > 0 &&
           cohort.outstandingPrincipal > 0;
         if (shouldRenew) {
-          const renewalShare = clamp(adverseConfig.renewalShareMonthly, 0, 1);
+          const renewalShare = clamp(adverseConfig.renewalShareMonthly, 0, 1) * renewalTakeUp;
           const performingForRenewal = Math.max(0, cohort.outstandingPrincipal - cohortArrearsGross(cohort));
           const renewalPrincipal = Math.min(
             performingForRenewal,
@@ -1167,6 +1182,10 @@ export const stepLoanCohorts = (args: {
               originalPrincipal: renewalPrincipal,
               outstandingPrincipal: renewalPrincipal,
               annualInterestRate: offeredRate,
+              ...(productType === AssetProductType.Mortgages && {
+                ltv: cohort.ltv ?? .85,
+                fixedPeriodMonths: state.behaviour.mortgagePolicy?.fixedPeriodMonths ?? 24,
+              }),
               termMonths: getDefaultTermMonths(config, productType),
               ageMonths: 0,
               annualPd: renewalAnnualPd,
@@ -1466,6 +1485,9 @@ export const generateSeasonedLoanCohorts = (args: {
   if (!isLoanProduct(args.productType)) return [];
   if (args.targetOutstanding <= 0) return [];
 
+  const openingTerms = (age: number) => args.productType === AssetProductType.Mortgages
+    ? { fixedPeriodMonths: openingMortgageFixEndAge(age), ltv: .85 }
+    : {};
   const loanParams = args.config.productParameters[args.productType]?.loan;
   if (!loanParams?.initialSeasoningEnabled) {
     const seededRng = createSeededRng(args.seed);
@@ -1473,6 +1495,7 @@ export const generateSeasonedLoanCohorts = (args: {
       {
         productType: args.productType,
         cohortId: 0,
+        ...openingTerms(0),
         originalPrincipal: args.targetOutstanding,
         outstandingPrincipal: args.targetOutstanding,
         annualInterestRate: Math.max(0, args.baseAnnualInterestRate),
@@ -1525,6 +1548,7 @@ export const generateSeasonedLoanCohorts = (args: {
     const cohort: LoanCohort = {
       productType: args.productType,
       cohortId: 0,
+      ...openingTerms(0),
       originalPrincipal: args.targetOutstanding,
       outstandingPrincipal: args.targetOutstanding,
       annualInterestRate: Math.max(0, args.baseAnnualInterestRate),
@@ -1573,6 +1597,7 @@ export const generateSeasonedLoanCohorts = (args: {
     const cohort: LoanCohort = {
       productType: args.productType,
       cohortId: -ageMonths,
+      ...openingTerms(ageMonths),
       originalPrincipal,
       outstandingPrincipal: outstanding,
       annualInterestRate: coupon,

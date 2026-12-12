@@ -15,9 +15,9 @@ import { canonicalBankStateHash, encodeReplayValue, decodeReplayValue, assertBro
 // Prototype only: deliberately reject other engine versions rather than silently
 // replaying under changed financial rules. Production requires archived engines.
 declare const __BANKSIM_PORTABLE_MATH__: boolean;
-export const PUBLIC_REPLAY_ENGINE_VERSION = 'banksim-portable-math-v1';
+export const PUBLIC_REPLAY_ENGINE_VERSION = 'banksim-contracts-v2';
 export const REPLAY_ENGINE_VERSION = typeof __BANKSIM_PORTABLE_MATH__ !== 'undefined' && __BANKSIM_PORTABLE_MATH__
-  ? PUBLIC_REPLAY_ENGINE_VERSION : 'banksim-native-replay-test-v1';
+  ? PUBLIC_REPLAY_ENGINE_VERSION : 'banksim-native-replay-test-v2';
 const MAX_MONTHS = 1200;
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_RAW = 32 * 1024 * 1024;

@@ -33,6 +33,14 @@ describe('24-month Pillar 2A SREP assessment', () => {
     expect(pillar2ACreditBenchmarkRiskWeight(AssetProductType.CorporateLoans, { ...corporate, sector: 'largeCorporate' }, initialState)).toBeCloseTo(0.463);
   });
 
+  it('keeps the benchmark of legacy mortgages independent of new lending policy', () => {
+    const state = cloneBankState(initialState);
+    state.behaviour.mortgagePolicy = { fixedPeriodMonths: 60, maxLtv: .95 };
+    const mortgage = state.loanCohorts[AssetProductType.Mortgages]![0];
+    expect(pillar2ACreditBenchmarkRiskWeight(AssetProductType.Mortgages, { ...mortgage, ltv: undefined }, state)).toBeCloseTo(.187);
+    expect(pillar2ACreditBenchmarkRiskWeight(AssetProductType.Mortgages, { ...mortgage, ltv: .95 }, state)).toBeCloseTo(.264);
+  });
+
   it('applies the PS15/20 initial reduction and additional 1% floor mechanics', () => {
     const common = { ukPassThroughRate: 1, lowRiskEligible: true, mrelEqualsTcr: true };
     expect(applyPs1520Offset({ grossRate: 0.031, ...common }).finalRate).toBeCloseTo(0.021);

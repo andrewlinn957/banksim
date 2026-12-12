@@ -12,10 +12,23 @@ import type { PeriodFlowDiagnostics } from './periodFlows';
 
 export type LoanCohortsMap = Partial<Record<ProductType, LoanCohort[]>>;
 
+/** Terms fixed at approval. PD and LGD precede the mortgage LTV adjustment. */
+export interface LoanCommitment {
+  notional: number;
+  remainingMonths: number;
+  annualInterestRate: number;
+  annualPd: number;
+  lgd: number;
+  maxLtv?: number;
+  fixedPeriodMonths?: number;
+}
+
 export interface LoanPipelineState {
   demandNotional: number;
   approvedNotional: number;
   committedNotional: number;
+  /** Absent on legacy saves, which carry only the aggregate commitment. */
+  offers?: LoanCommitment[];
 }
 
 export type LoanPipelineMap = Partial<Record<ProductType, LoanPipelineState>>;

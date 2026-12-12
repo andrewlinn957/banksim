@@ -260,6 +260,33 @@ describe('Model regression harness', { timeout: 30_000 }, () => {
     expect(totalLoans(competitiveFinal)).toBeGreaterThan(totalLoans(neutralFinal) * 1.04);
   });
 
+  it('rejects the profit advantage from alternating free and 100% credit offers', () => {
+    const products = [AssetProductType.Mortgages, AssetProductType.ConsumerLoans, AssetProductType.CorporateLoans];
+    const earnings = (strategy: 'unchanged' | 'constant' | 'alternating') => {
+      const engine = createSimulationEngine();
+      let state = initialState;
+      let total = 0;
+      for (let month = 1; month <= 36; month++) {
+        const newRate = strategy === 'alternating' && month % 2 === 1 ? 0 : 1;
+        const actions: PlayerAction[] = strategy === 'unchanged' ? [] :
+          products.map(productType => ({ type: 'adjustRate', productType, newRate }));
+        state = engine.step({ state, config: baseConfig, actions, shocks: [] }).nextState;
+        if (strategy !== 'unchanged' && newRate === 1) {
+          for (const product of products) {
+            expect(state.loanPipelines[product]?.approvedNotional).toBe(0);
+            expect(state.loanCohorts[product]?.some(c => c.annualInterestRate === 1)).toBe(false);
+          }
+        }
+        total += state.financial.incomeStatement.netIncome;
+        if (state.status.hasFailed) break;
+      }
+      return total;
+    };
+    const normal = earnings('unchanged');
+    expect(earnings('constant')).toBeLessThan(normal);
+    expect(earnings('alternating')).toBeLessThan(normal);
+  });
+
   it('anti-exploit horizon score penalises low-deposit/high-loan carry strategy', () => {
     const pack = calibrationPacks.find((candidate) => candidate.id === 'exploit-carry');
     if (!pack) throw new Error('Missing exploit-carry calibration pack');

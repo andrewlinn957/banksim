@@ -6,6 +6,7 @@ import {
   FundingLadderMap,
   LoanCohortsMap,
   LoanPipelineMap,
+  LoanPipelineState,
   LoanWorkoutPipelineMap,
 } from '../domain/bankState';
 import { BalanceSheet } from '../domain/balanceSheet';
@@ -118,9 +119,11 @@ const cloneLoanCohorts = (raw: LoanCohortsMap): LoanCohortsMap => {
 
 const cloneLoanPipelines = (raw: LoanPipelineMap): LoanPipelineMap => {
   const out: LoanPipelineMap = {};
-  const entries = Object.entries(raw) as Array<[ProductType, { demandNotional: number; approvedNotional: number; committedNotional: number }]>;
+  const entries = Object.entries(raw) as Array<[ProductType, LoanPipelineState]>;
   entries.forEach(([productType, pipeline]) => {
-    out[productType] = { ...pipeline };
+    out[productType] = pipeline.offers
+      ? { ...pipeline, offers: pipeline.offers.map(offer => ({ ...offer })) }
+      : { ...pipeline };
   });
   return out;
 };

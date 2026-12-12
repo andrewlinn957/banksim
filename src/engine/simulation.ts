@@ -2,6 +2,9 @@ import { simulationMath } from './portableMath';
 import { recogniseSecurityImpairment } from './securityImpairment';
 import { hedgeFairValue, syncHedgeBalances, revalueHedges } from './hedgeValuation';
 import { commitmentEcl } from './impairment';
+import { extremePriceTakeUp } from './loanPricing';
+import { OFFER_VALIDITY_MONTHS, settleLoanCommitments } from './loanCommitments';
+import type { LoanCommitment, LoanPipelineState } from '../domain/bankState';
 import { applyLoanModification, derecognizeLoanCohort } from './loanModification';
 import { purchasePociAsset, revisePociAsset } from './poci';
 import { createBorrowerLoan } from './borrowerServicing';
@@ -74,12 +77,13 @@ import {
   stepLoanCohorts,
   syncLoanBalancesFromCohorts,
   upsertOriginationCohort,
+  getLoanBenchmarkRate,
 } from './loanCohorts';
 import { buildStepAttribution } from './attribution';
 import { StepAttribution } from '../domain/attribution';
 import { createEmptyStepExecutionResult, type AssetTradeExecution, type StepExecutionResult } from '../domain/execution';
 import { applyFeatureFlagsToConfig, resolveFeatureFlags } from './featureFlags';
-import { advanceContractualAssetLifecycle, syncFloatingTreasuryAssetRates } from './contractualAssetLifecycle';
+import { applyContractualAssetTrades, prepareContractualAssetMaturities, syncFloatingTreasuryAssetRates } from './contractualAssetLifecycle';
 import { reviewThreeYearPlan } from './threeYearPlan';
 import { bankThreeYearPlanMetricRegistry } from './threeYearPlanMetrics';
 import { buildCapitalMarketsBook } from './capitalMarkets';
@@ -329,6 +333,9 @@ const shockHandlers: ShockHandlerMap = {
       const paid = (totalPaid * requested) / allocationBase;
       const boundedPaid = Math.min(item.balance, Math.max(0, paid));
       item.balance -= boundedPaid;
+      if (item.productType === LiabilityProductType.RetailTermDeposits) {
+        trimTermContracts(ctx.state, item.balance);
+      }
       const label = PRODUCTS[item.productType]?.label ?? item.productType;
       ctx.events.push(
         createEvent(
@@ -438,7 +445,7 @@ const xorshiftUnit = (seed: number): number => {
 const findItem = (bs: BalanceSheet, productType: ProductType): BalanceSheetItem | undefined =>
   bs.items.find((i) => i.productType === productType);
 
-const ensureLoanPipelineState = (state: BankState, productType: AssetProductType) => {
+const ensureLoanPipelineState = (state: BankState, productType: AssetProductType): LoanPipelineState => {
   const existing = state.loanPipelines[productType];
   if (existing) {
     return existing;
@@ -665,6 +672,16 @@ const ensureFundingLadderCoverage = (
   }
 
   syncFundingLineFromLadder(state, config, productType);
+};
+
+// A run pays savers across all outstanding vintages. Retire the paid
+// principal pro rata, keeping each surviving contract's rate and maturity.
+const trimTermContracts = (state: BankState, balance: number): void => {
+  const buckets = state.fundingLadders[LiabilityProductType.RetailTermDeposits] ?? [];
+  const scheduled = sumFundingNotional(buckets);
+  if (scheduled <= balance + 1e-6) return;
+  const remainingShare = Math.max(0, balance) / scheduled;
+  for (const bucket of buckets) bucket.notional *= remainingShare;
 };
 
 const ensureFundingLadders = (state: BankState, config: SimulationConfig): void => {
@@ -1016,7 +1033,6 @@ const applyBuySellAsset = (
         state,
         config,
         productType,
-        cohortId: state.time.step,
         principal: requestedAmount,
         annualInterestRate: asset.interestRate,
         annualPd: params.baseDefaultRate,
@@ -1156,6 +1172,12 @@ export const applySecuritiesValuation = (
       security.amortisedCost ??= item.balance;
       security.pendingRecycling = 0;
 
+      // Month-zero saves from the previous public engine seeded gilts at
+      // the five-year point. Use the long point on that same opening curve.
+      if (state.time.step === 0 && item.productType === AssetProductType.Gilts &&
+          security.valuationReferenceYield === state.market.giltCurve.yields.y5) {
+        security.valuationReferenceYield = state.market.giltCurve.yields.y30;
+      }
       const previousYield =
         Number.isFinite(security.valuationReferenceYield) && security.valuationReferenceYield > 0
           ? security.valuationReferenceYield
@@ -1487,13 +1509,22 @@ const stepCompetitorReaction = (
 
   const retailTarget = weightedOfferedRate(state, RETAIL_DEPOSIT_PRODUCTS);
   const corporateTarget = weightedOfferedRate(state, CORPORATE_DEPOSIT_PRODUCTS);
-  const mortgageTarget =
+  const mortgageOffer =
     findItem(state.financial.balanceSheet, MORTGAGE_BENCHMARK_PRODUCT)?.interestRate ??
     state.market.competitorMortgageRate;
   const corporateLoanRate =
     findItem(state.financial.balanceSheet, CORPORATE_LOAN_BENCHMARK_PRODUCT)?.interestRate ??
     (state.market.riskFreeLong + state.market.corporateLoanSpread);
-  const corporateSpreadTarget = Math.max(0, corporateLoanRate - state.market.riskFreeLong);
+  // Ignore quotes that cannot attract a borrower. Otherwise an extreme
+  // offer can increase other banks' rates and the floating mortgage coupon.
+  const marketableTarget = (product: ProductType, offer: number): number => {
+    const market = getLoanBenchmarkRate(state, product);
+    const sensitivity = config.behaviour.loanPipelineByProduct?.[product]?.pricingSensitivity ?? 20;
+    return market + (offer - market) * extremePriceTakeUp(offer, market, sensitivity);
+  };
+  const mortgageTarget = marketableTarget(MORTGAGE_BENCHMARK_PRODUCT, mortgageOffer);
+  const corporateSpreadTarget = Math.max(0,
+    marketableTarget(CORPORATE_LOAN_BENCHMARK_PRODUCT, corporateLoanRate) - state.market.riskFreeLong);
 
   const retailAnchor = clamp(state.market.baseRate * 0.42, 0, 0.2);
   const corporateAnchor = clamp(retailAnchor + 0.004, 0, 0.2);
@@ -1823,7 +1854,8 @@ export const applyLoanBehaviour = (
   state: BankState,
   config: SimulationConfig,
   dtMonths: number,
-  events: SimulationEvent[]
+  events: SimulationEvent[],
+  openingState: BankState = state,
 ): LoanBehaviourResult => {
   const result: LoanBehaviourResult = {
     demandNotional: 0,
@@ -1847,24 +1879,24 @@ export const applyLoanBehaviour = (
     .forEach((item) => {
       const productType = item.productType as AssetProductType;
       const meta = PRODUCTS[item.productType];
-      const benchmark =
-        meta.behaviour.loanBenchmark === 'mortgage' ? state.market.competitorMortgageRate : meta.behaviour.loanBenchmark === 'consumer' ? state.market.competitorConsumerLoanRate : state.market.riskFreeLong + state.market.corporateLoanSpread;
+      const benchmark = getLoanBenchmarkRate(state, productType);
       const rel = item.interestRate - benchmark;
       const pricingGap = benchmark - item.interestRate;
       const elasticity = config.productParameters[item.productType].volumeElasticityToRate;
       const params = config.productParameters[item.productType];
       const underwritingTightness = clamp(state.behaviour.underwritingTightness?.[productType] ?? 0, 0, 1);
-      const adverseSelection = calculateOriginationAdverseSelection({
+      const selectionAt = (bank: BankState, rate: number) => calculateOriginationAdverseSelection({
         baseAnnualPd: params.baseDefaultRate,
-        offeredRate: item.interestRate,
-        benchmarkRate: benchmark,
+        offeredRate: rate,
+        benchmarkRate: getLoanBenchmarkRate(bank, productType),
         adverseSelectionRatePremiumThreshold: params.adverseSelectionRatePremiumThreshold,
         adverseSelectionPdSlope: params.adverseSelectionPdSlope,
         adverseSelectionMaxMultiplier: params.adverseSelectionMaxMultiplier,
-        underwritingTightness,
+        underwritingTightness: bank.behaviour.underwritingTightness?.[productType] ?? 0,
         underwritingInteractionWeight:
           config.behaviour.creditRiskDynamics?.adverseSelection?.underwritingInteractionWeight,
       });
+      const adverseSelection = selectionAt(state, item.interestRate);
       const pipelineParams = config.behaviour.loanPipelineByProduct?.[productType];
 
       if (pipelineParams) {
@@ -1895,7 +1927,7 @@ export const applyLoanBehaviour = (
         );
         const addressableMarket = referenceMarketSize * macroMarketMultiplier;
         const neutralBankOpportunity = addressableMarket * referenceBankShare;
-        const rawPricingCapture = clamp(1 + pipelineParams.pricingSensitivity * pricingGap, 0.2, 2.5);
+        const rawPricingCapture = clamp(1 + pipelineParams.pricingSensitivity * pricingGap, 0, 2.5);
         // In a contracting credit market, a cheap offer can win share but cannot create aggregate demand.
         const pricingCapture = rawPricingCapture <= 1
           ? rawPricingCapture
@@ -1912,29 +1944,38 @@ export const applyLoanBehaviour = (
         );
         const approved = demand * approvalRate;
 
-        const cancelled = pipeline.committedNotional * clamp(pipelineParams.cancellationRateMonthly * dtMonths, 0, 1);
-        const committedAfterCancellation = Math.max(0, pipeline.committedNotional - cancelled);
-        const availableToDraw = committedAfterCancellation + approved;
-        const requestedDrawdown = availableToDraw * clamp(pipelineParams.drawdownRateMonthly * dtMonths, 0, 1);
-        const availableCash = Math.max(
-          0,
-          findItem(state.financial.balanceSheet, AssetProductType.CashReserves)?.balance ?? 0
-        );
-        const cashBoundedRequest = Math.min(requestedDrawdown, availableCash);
-        const originated = upsertOriginationCohort({
-          state,
-          config,
-          productType,
-          cohortId: state.time.step,
-          principal: cashBoundedRequest,
-          annualInterestRate: item.interestRate,
-          annualPd: adverseSelection.annualPd,
-          lgd: params.lossGivenDefault,
+        const offerAt = (bank: BankState, notional: number, rate: number, annualPd: number): LoanCommitment => ({
+          notional, remainingMonths: OFFER_VALIDITY_MONTHS, annualInterestRate: rate,
+          annualPd, lgd: params.lossGivenDefault,
+          ...(productType === AssetProductType.Mortgages ? {
+            maxLtv: bank.behaviour.mortgagePolicy?.maxLtv ?? 0.85,
+            fixedPeriodMonths: bank.behaviour.mortgagePolicy?.fixedPeriodMonths ?? 24,
+          } : {}),
         });
-
+        // Older saves only have an aggregate. Freeze its last known terms
+        // before the incoming player decisions can change them.
+        let opening = pipeline.offers ?? [];
+        if (!opening.length && pipeline.committedNotional > 0) {
+          const lastRate = findItem(openingState.financial.balanceSheet, productType)?.interestRate ?? benchmark;
+          opening = [offerAt(openingState, pipeline.committedNotional, lastRate, selectionAt(openingState, lastRate).annualPd)];
+        }
+        const availableCash = Math.max(0, findItem(state.financial.balanceSheet, AssetProductType.CashReserves)?.balance ?? 0);
+        let excessRisk = 0;
+        const { offers, requestedDrawdown, originated, cancelled } = settleLoanCommitments(
+          opening, offerAt(state, approved, item.interestRate, adverseSelection.annualPd),
+          pipelineParams, dtMonths, availableCash, (offer, principal) => {
+            const funded = upsertOriginationCohort({
+              state, config, productType, principal, annualInterestRate: offer.annualInterestRate,
+              annualPd: offer.annualPd, lgd: offer.lgd, maxLtv: offer.maxLtv, fixedPeriodMonths: offer.fixedPeriodMonths,
+            });
+            if (params.baseDefaultRate > 0) excessRisk += funded * Math.max(0, offer.annualPd / params.baseDefaultRate - 1);
+            return funded;
+          }
+        );
         pipeline.demandNotional = demand;
         pipeline.approvedNotional = approved;
-        pipeline.committedNotional = Math.max(0, availableToDraw - originated);
+        pipeline.offers = offers;
+        pipeline.committedNotional = offers.reduce((sum, offer) => sum + offer.notional, 0);
 
         result.demandNotional += demand;
         result.approvedNotional += approved;
@@ -1942,24 +1983,15 @@ export const applyLoanBehaviour = (
         result.originatedNotional += originated;
         result.originatedByProduct[productType] = (result.originatedByProduct[productType] ?? 0) + originated;
         result.cancelledNotional += cancelled;
-        result.selectionPressureNotional +=
-          originated * Math.max(0, adverseSelection.multiplier - 1);
+        result.selectionPressureNotional += excessRisk;
 
-        if (originated + 1e-6 < cashBoundedRequest) {
-          events.push(
-            createEvent(
-              'warning',
-              `Pipeline drawdown constrained for ${meta.label}: requested ${cashBoundedRequest.toFixed(2)}, executed ${originated.toFixed(2)}`
-            )
-          );
+        if (originated + 1e-6 < requestedDrawdown) {
+          events.push(createEvent('warning',
+            `Pipeline drawdown constrained for ${meta.label}: requested ${requestedDrawdown.toFixed(2)}, executed ${originated.toFixed(2)}`));
         }
-        if (originated > 0 && adverseSelection.multiplier > 1 + 1e-9) {
-          events.push(
-            createEvent(
-              'warning',
-              `Adverse selection ${meta.label}: pricing premium ${(adverseSelection.ratePremium * 10000).toFixed(0)}bps and underwriting ${(underwritingTightness * 100).toFixed(0)}% drive PD x${adverseSelection.multiplier.toFixed(2)} on new originations`
-            )
-          );
+        if (originated > 0 && excessRisk > originated * 1e-9) {
+          events.push(createEvent('warning',
+            `Adverse selection ${meta.label}: approved pricing and underwriting drive PD x${(1 + excessRisk / originated).toFixed(2)} on new originations`));
         }
 
         events.push(
@@ -1989,7 +2021,6 @@ export const applyLoanBehaviour = (
           state,
           config,
           productType,
-          cohortId: state.time.step,
           principal: requested,
           annualInterestRate: item.interestRate,
           annualPd: adverseSelection.annualPd,
@@ -2773,6 +2804,10 @@ export const createSimulationEngine = (): SimulationEngine => {
     syncFloatingTreasuryAssetRates(state);
     syncLoanBalancesFromCohorts(state);
     ensureFundingLadders(state, activeConfig);
+    // Earlier saves may already have paid run withdrawals with the original
+    // contracts still outstanding. Only correct future payments on resume.
+    const term = findItem(state.financial.balanceSheet, LiabilityProductType.RetailTermDeposits);
+    if (term) trimTermContracts(state, term.balance);
     const shockEffects = applyShocks(state, activeConfig, shocks, events);
     const securitiesValuation = featureFlags.securitiesAccounting
       ? applySecuritiesValuation(state, activeConfig, events)
@@ -2797,7 +2832,7 @@ export const createSimulationEngine = (): SimulationEngine => {
       applyDepositBehaviour(state, activeConfig, dtMonths, events);
     }
     const loanBehaviour = featureFlags.loanPipeline
-      ? applyLoanBehaviour(state, activeConfig, dtMonths, events)
+      ? applyLoanBehaviour(state, activeConfig, dtMonths, events, inputState)
       : {
           demandNotional: 0,
           approvedNotional: 0,
@@ -2865,7 +2900,9 @@ export const createSimulationEngine = (): SimulationEngine => {
         )
       );
     }
+    applyContractualAssetTrades(inputState, state, actionExecutions.assetTrades);
     const accruals = accruePnL(state, dtYears);
+    const settleAssetMaturities = prepareContractualAssetMaturities(state, dtMonths, securitiesValuation);
     const hedgeCarry = featureFlags.irrbbHedges ? stepHedges(state, activeConfig, dtMonths, dtYears, events) : 0;
     if (featureFlags.irrbbHedges) {
       const valuation = revalueHedges(state, activeConfig);
@@ -2926,13 +2963,7 @@ export const createSimulationEngine = (): SimulationEngine => {
         };
 
     // Contractual asset maturity is part of the month-end close, before final metrics/statements.
-    advanceContractualAssetLifecycle({
-      openingState: inputState,
-      closingState: state,
-      executions: actionExecutions.assetTrades,
-      events,
-      dtMonths,
-    });
+    settleAssetMaturities(events);
 
     const supervisoryCloseMetrics = calculateRiskMetrics({
       state,

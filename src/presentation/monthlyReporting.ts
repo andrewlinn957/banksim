@@ -34,9 +34,15 @@ export const reportWorkoutTotals = (state: ReportingState) => {
 export const createMonthlyReportingRecord = (state: ReportingState): MonthlyReportingRecord => {
   if (isMonthlyReportingRecord(state)) return state;
   const { time, financial, risk, market, equityMarket, behaviour, loanPipelines, periodFlows, status } = state;
+  // Only the live engine needs the terms of each undrawn offer. Historical
+  // department reports use the three product totals.
+  const pipelineTotals = Object.fromEntries(Object.entries(loanPipelines).map(
+    ([product, { demandNotional, approvedNotional, committedNotional }]) =>
+      [product, { demandNotional, approvedNotional, committedNotional }]
+  ));
   return {
     reportingVersion: 1,
-    time, financial, risk, market, equityMarket, behaviour, loanPipelines, periodFlows, status,
+    time, financial, risk, market, equityMarket, behaviour, loanPipelines: pipelineTotals, periodFlows, status,
     loanCarrying: loanCarryingAmounts(state),
     creditStages: creditStageDiagnostics(state),
     grossLoanPrincipal: reportGrossLoanPrincipal(state),

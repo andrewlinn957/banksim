@@ -27,7 +27,18 @@ export const setProductBalance = (state: BankState, productType: ProductType, ba
   const nextBalance = Math.max(0, balance);
   if (item.security && item.balance > 0) {
     item.security.amortisedCost = (item.security.amortisedCost ?? item.balance) * nextBalance / item.balance;
-    item.security.lossAllowance = (item.security.lossAllowance ?? 0) * nextBalance / item.balance;
+    const allowance = item.security.lossAllowance ?? 0;
+    item.security.lossAllowance = allowance * nextBalance / item.balance;
+    if (item.security.classification === 'FVOCI') {
+      const change = item.security.lossAllowance - allowance;
+      state.financial.capital.cet1 -= change;
+      state.financial.capital.accumulatedOCI += change;
+    }
+    // Treasury purchases and the opening portfolio are issued at par.
+    // Keep contractual repayments aligned with the resized principal.
+    for (const bucket of state.assetMaturityLadders?.[productType] ?? []) {
+      bucket.notional *= nextBalance / item.balance;
+    }
   }
   item.balance = nextBalance;
 
