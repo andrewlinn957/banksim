@@ -1,5 +1,7 @@
 import { simulationMath } from './portableMath';
-import { BankState } from '../domain/bankState';
+import { BankState, LoanCommitment } from '../domain/bankState';
+import { mortgageOriginationRisk } from './loanPricing';
+import { OFFER_VALIDITY_MONTHS } from './loanCommitments';
 import { SimulationConfig } from '../domain/config';
 import { ProductType } from '../domain/enums';
 import { LoanCohort, LoanWorkoutBucket } from '../domain/loanCohorts';
@@ -128,12 +130,31 @@ export const commitmentEcl = (state: BankState, config: SimulationConfig): numbe
     const productType = key as ProductType, p = config.productParameters[productType];
     if (!p?.loan || !pipeline?.committedNotional) return sum;
     const cohorts = state.loanCohorts[productType] ?? [];
-    const gross = cohorts.reduce((n, c) => n + c.outstandingPrincipal, 0);
-    const pd = gross > 0 ? cohorts.reduce((n, c) => n + c.outstandingPrincipal * (c.effectiveAnnualPd ?? c.annualPd), 0) / gross : p.baseDefaultRate;
-    const rate = state.financial.balanceSheet.items.find(i => i.productType === productType)?.interestRate ?? 0;
+    // Preserve each offer's borrower mix and apply the portfolio's current
+    // relative deterioration. The player's new price cannot reprice old ECL.
+    const reference = cohorts.reduce((n, c) => n + c.outstandingPrincipal * c.annualPd, 0);
+    const current = cohorts.reduce((n, c) => n + c.outstandingPrincipal * (c.effectiveAnnualPd ?? c.annualPd), 0);
+    const stress = reference > 0 ? current / reference : 1;
+    const offers: LoanCommitment[] = pipeline.offers?.length ? pipeline.offers : [{
+      notional: pipeline.committedNotional, remainingMonths: OFFER_VALIDITY_MONTHS,
+      annualInterestRate: state.financial.balanceSheet.items.find(i => i.productType === productType)?.interestRate ?? 0,
+      annualPd: p.baseDefaultRate, lgd: p.lossGivenDefault,
+    }];
     const flow = config.behaviour.loanPipelineByProduct?.[productType];
     const draw = clamp(flow?.drawdownRateMonthly ?? 1), cancel = clamp(flow?.cancellationRateMonthly ?? 0);
     const monthlyDraw = (1 - cancel) * draw;
-    const takeUp = monthlyDraw + cancel > 0 ? monthlyDraw / (monthlyDraw + cancel) : 0;
-    return sum + takeUp * cohortEcl({ productType, cohortId: -1, originalPrincipal: pipeline.committedNotional, outstandingPrincipal: Math.max(0, pipeline.committedNotional), annualInterestRate: rate, annualPd: p.baseDefaultRate, effectiveAnnualPd: pd, lgd: p.lossGivenDefault, termMonths: p.loan.defaultTermMonths, ageMonths: 0, stage: pd > p.baseDefaultRate * (config.behaviour.ifrs9?.sicrPdMultiplierThreshold ?? 1.75) ? 'stage2' : 'stage1' }, config, state.market);
+    const exit = monthlyDraw + cancel;
+    const termMonths = p.loan.defaultTermMonths;
+    for (const offer of offers) {
+      const takeUp = exit > 0 ? monthlyDraw / exit * (1 - simulationMath.pow(1 - exit, offer.remainingMonths)) : 0;
+      const { annualPd, lgd } = offer.maxLtv === undefined ? offer :
+        mortgageOriginationRisk(offer.annualPd, offer.lgd, offer.maxLtv);
+      sum += takeUp * cohortEcl({
+        productType, cohortId: -1, originalPrincipal: offer.notional, outstandingPrincipal: offer.notional,
+        annualInterestRate: offer.annualInterestRate, annualPd, effectiveAnnualPd: clamp(annualPd * stress),
+        lgd, termMonths, ageMonths: 0,
+        stage: stress > (config.behaviour.ifrs9?.sicrPdMultiplierThreshold ?? 1.75) ? 'stage2' : 'stage1',
+      }, config, state.market);
+    }
+    return sum;
   }, 0);

@@ -24,10 +24,11 @@ const mortgageBenchmarkRiskWeight = (ltv: number): number => {
 export const pillar2ACreditBenchmarkRiskWeight = (
   productType: ProductType,
   cohort: LoanCohort,
-  state: BankState
+  _state: BankState
 ): number => {
   if (productType === AssetProductType.Mortgages) {
-    return mortgageBenchmarkRiskWeight(cohort.ltv ?? state.behaviour.mortgagePolicy?.maxLtv ?? 0.85);
+    // Older portfolios lack contract LTVs. Keep their opening assumption fixed.
+    return mortgageBenchmarkRiskWeight(cohort.ltv ?? 0.85);
   }
   if (productType === AssetProductType.ConsumerLoans) return 0.775; // Table A2 personal loans.
   if (productType === AssetProductType.CorporateLoans) {

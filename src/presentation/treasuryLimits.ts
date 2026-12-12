@@ -3,8 +3,9 @@ import type { SimulationConfig } from '../domain/config';
 import type { ActionFormState } from '../application/playerControls';
 import { AssetProductType } from '../domain/enums';
 import { parseMoneyInput } from '../utils/parsers';
-import { centralBankExclusion } from '../engine/prudential';
-import { calculateRiskMetrics } from '../engine/metrics';
+import type { QueuedPlayerTransaction } from '../application/playerTransactions';
+import { boeHaircut, requiredBoePledge } from '../engine/boeCollateral';
+import { debtFundingHeadroom } from '../engine/fundingHeadroom';
 
 export interface TreasuryTransactionLimits {
   unencumberedGilts: number;
@@ -12,33 +13,37 @@ export interface TreasuryTransactionLimits {
   maxBoeFundingAmount: number;
 }
 
-const debtFundingHeadroom = (state: BankState, config: SimulationConfig): number => {
-  const metrics = calculateRiskMetrics({ state, config });
-  const tier1 = metrics.capitalReconciliation?.tier1 ?? state.financial.capital.cet1 + state.financial.capital.at1;
-  const target = Math.max(0.01, config.riskLimits.minLeverageRatio, metrics.internalLeverageTargetRatio ?? 0);
-  const grossExposure = Math.max(0, metrics.leverageExposure + centralBankExclusion(state));
-  return Math.max(0, tier1 / target - grossExposure);
-};
-
 /** Dynamic gilt-sale and secured-funding limits used by both React and the player API. */
 export const buildTreasuryTransactionLimits = (
   state: BankState,
   config: SimulationConfig,
   form: ActionFormState,
+  queue: readonly QueuedPlayerTransaction[] = [],
 ): TreasuryTransactionLimits => {
   const gilts = state.financial.balanceSheet.items.find((item) => item.productType === AssetProductType.Gilts);
-  const unencumberedGilts = Math.max(0, (gilts?.balance ?? 0) - (gilts?.encumbrance?.encumberedAmount ?? 0));
-  const queuedGiltSale = form.giltTradeDirection === 'sell'
+  const pledged = Math.max(gilts?.encumbrance?.encumberedAmount ?? 0, requiredBoePledge(state, config));
+  const unencumberedGilts = Math.max(0, (gilts?.balance ?? 0) - pledged);
+  // Only reserve collateral. An unsettled purchase can be clipped or cancelled,
+  // so no drawing can depend on it. Removing any order releases its reservation.
+  let sale = 0;
+  let drawing = 0;
+  for (const { action } of queue) {
+    if (action.type === 'buySellAsset' && action.productType === AssetProductType.Gilts) {
+      sale += Math.max(0, -action.amountDelta);
+    }
+    if (action.type === 'drawBoeFunding') drawing += action.amount;
+  }
+  const draftSale = form.giltTradeDirection === 'sell'
     ? Math.max(0, parseMoneyInput(form.giltTradeAmount).value ?? 0)
     : 0;
-  const giltsAfterQueuedSale = Math.max(0, unencumberedGilts - Math.min(unencumberedGilts, queuedGiltSale));
-  const haircut = Math.min(0.25, Math.max(config.behaviour.boeFunding?.levelAHaircut ?? 0.03, state.market.giltRepoHaircut));
+  const advanceRate = 1 - boeHaircut(state, config);
+  const free = Math.max(0, unencumberedGilts - sale);
   return {
     unencumberedGilts,
-    maxGiltSaleAmount: unencumberedGilts,
-    maxBoeFundingAmount: Math.min(
-      giltsAfterQueuedSale * (1 - haircut),
+    maxGiltSaleAmount: Math.max(0, free - drawing / advanceRate),
+    maxBoeFundingAmount: Math.max(0, Math.min(
+      (free - draftSale) * advanceRate,
       debtFundingHeadroom(state, config),
-    ),
+    ) - drawing),
   };
 };

@@ -71,6 +71,9 @@ export interface ShareValuationDiagnostics {
   capitalDiscount: number;
   failureDiscount: number;
   fairValue: number;
+  /** Log contributions before the normal trading limit, measured after issuance. */
+  fundamentalLogReturn?: number;
+  sentimentLogReturn?: number;
   priorSharePrice: number;
   unconstrainedSharePrice: number;
   moveLimitFactor: number;

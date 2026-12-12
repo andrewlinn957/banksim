@@ -10,7 +10,7 @@ describe('Scenario arc engine', () => {
 
     const lowPayload = getScenarioStepPayload({
       scenarioId: 'wholesale-funding-reliance',
-      stepNumber: 2,
+      stepNumber: 5,
       state: lowLcr,
       actions: [],
     });
@@ -23,7 +23,7 @@ describe('Scenario arc engine', () => {
 
     const highPayload = getScenarioStepPayload({
       scenarioId: 'wholesale-funding-reliance',
-      stepNumber: 2,
+      stepNumber: 5,
       state: highLcr,
       actions: [],
     });

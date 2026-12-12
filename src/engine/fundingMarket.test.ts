@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { FundingMarketModel } from '../domain/fundingMarket';
+import { baseConfig } from '../config/baseConfig';
+import { getScenarioInitialState } from '../config/scenarios';
+import { createSimulationEngine } from './simulation';
+import { debtFundingHeadroom } from './fundingHeadroom';
 import { calculateFundingMarket } from './fundingMarket';
 
 const neutralModel = (): FundingMarketModel => ({
@@ -109,5 +113,35 @@ describe('funding-market engine', () => {
     expect(result.capacityAtFairSpread).toBeLessThanOrEqual(250e6);
     expect(result.hardCapacity).toBeLessThanOrEqual(250e6);
     expect(result.demandAtPrice).toBeLessThanOrEqual(250e6);
+  });
+
+  it('blocks senior issuance when positive headroom is below every viable tenor', () => {
+    const engine = createSimulationEngine();
+    const { nextState: constrained } = engine.step({
+      state: getScenarioInitialState(null, baseConfig, { seed: 123456789 }), config: baseConfig,
+      actions: [{ type: 'setRiskAppetite', targets: { cet1: .15, leverage: .0784, lcr: 1.1, nsfr: 1.05 } }],
+      shocks: [],
+    });
+    const headroom = debtFundingHeadroom(constrained, baseConfig);
+    expect(headroom).toBeGreaterThan(0);
+    expect(headroom).toBeLessThan(50e6);
+    const { executions } = engine.step({
+      state: constrained, config: baseConfig, shocks: [],
+      actions: [{ type: 'launchCapitalMarketsTransaction', instrument: 'senior',
+        targetAmount: 100e6, tenorMonths: 60, maxSpreadBps: 500 }],
+    });
+    expect(executions.capitalMarkets[0]).toMatchObject({
+      status: 'failed-demand', executedAmount: 0, demandAmount: 0,
+      fundingMarketAssessment: { status: 'closed', tenorAvailable: false, hardCapacity: 0 },
+    });
+  });
+
+  it('allows instruments with no tenor restrictions at the same low headroom', () => {
+    const model = neutralModel();
+    model.remainingIssuerCapacity = 24e6;
+    model.requestedTenorMonths = undefined;
+    model.instrument.defaultTenorMonths = undefined;
+    model.instrument.permittedTenorMonths = undefined;
+    expect(calculateFundingMarket(model)).toMatchObject({ tenorAvailable: true, demandAtPrice: 24e6 });
   });
 });

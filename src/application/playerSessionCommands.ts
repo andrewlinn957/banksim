@@ -14,7 +14,6 @@ import { clearTransactionDraft } from './actionFormState';
 import { isRatePricingField, isSpreadRate, parseSpreadBps } from './ratePricing';
 import { buildActionsFromParsed } from './playerControls';
 import { getCapitalMarketsInstrument } from '../capitalMarkets/catalogue';
-import { baseConfig } from '../config/baseConfig';
 import { buildTreasuryTransactionLimits } from '../presentation/treasuryLimits';
 import {
   isPlayerOneOffTransactionAction,
@@ -313,7 +312,7 @@ export const queuePlayerSessionTransaction = <H extends ReportingState>(
     );
   if (!action) return failure(current, kind, 'Complete this GUI transaction draft before queueing it');
 
-  const limits = buildTreasuryTransactionLimits(current.bankState, baseConfig, current.actionForm);
+  const limits = buildTreasuryTransactionLimits(current.bankState, current.config, current.actionForm, current.queuedTransactions);
   if (action.type === 'buySellAsset' && action.amountDelta < 0 && Math.abs(action.amountDelta) > limits.maxGiltSaleAmount) {
     return failure(current, 'giltTradeAmount', `Maximum gilt sale now is ${limits.maxGiltSaleAmount} GBP`);
   }

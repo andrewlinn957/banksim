@@ -4,7 +4,7 @@ import type { AssetTradeExecution } from '../domain/execution';
 import { PRODUCTS } from '../products/catalogue';
 import { getCapability, productsWithCapability } from '../products/capabilities';
 import { nelsonSiegelYield } from './ukMarketModel';
-import type { SimulationEvent } from './simulation';
+import type { SecuritiesValuationResult, SimulationEvent } from './simulation';
 
 const EPS = 1e-9;
 const clamp = (value: number, min: number, max: number): number => Math.min(Math.max(value, min), max);
@@ -45,7 +45,7 @@ const openingBuckets = (state: BankState, productType: ProductType): Contractual
 const scaleBuckets = (buckets: ContractualMaturityBucket[], factor: number): ContractualMaturityBucket[] =>
   buckets
     .map((bucket) => ({ ...bucket, notional: Math.max(0, bucket.notional * factor) }))
-    .filter((bucket) => bucket.notional > 1);
+    .filter((bucket) => bucket.notional > EPS);
 
 const weightedRate = (buckets: readonly ContractualMaturityBucket[], fallback: number): number => {
   const total = buckets.reduce((sum, bucket) => sum + Math.max(0, bucket.notional), 0);
@@ -69,37 +69,19 @@ const lifecycleEvent = (productType: ProductType, message: string, step: number)
   tags: ['market', 'liquidity'],
 });
 
-export interface ContractualAssetLifecycleResult {
-  maturedNotional: number;
-  maturedCarryingValue: number;
-}
-
-/**
- * Month-end contractual asset stage in the authoritative engine pipeline.
- * Product capabilities decide which assets participate. Structured action executions provide the
- * actual settlement amount and tenor; human-readable events are output only and are never parsed.
- */
-export const advanceContractualAssetLifecycle = (args: {
-  openingState: BankState;
-  closingState: BankState;
-  executions: readonly AssetTradeExecution[];
-  events: SimulationEvent[];
-  dtMonths: number;
-}): ContractualAssetLifecycleResult => {
-  const { openingState, closingState, executions, events } = args;
-  const dtMonths = Math.max(1, Math.round(args.dtMonths));
-  const settlementType = settlementAssetType();
-  const settlementPosition = settlementType ? findPosition(closingState, settlementType) : undefined;
-  let maturedNotionalTotal = 0;
-  let maturedCarryingValueTotal = 0;
-
+/** Set the coupon on the executed book before interest accrues. Both purchases
+ * and sales use settlement amounts, including any clipping by available cash. */
+export const applyContractualAssetTrades = (
+  openingState: BankState,
+  closingState: BankState,
+  executions: readonly AssetTradeExecution[],
+): void => {
   for (const product of productsWithCapability('treasuryAsset')) {
     const capability = product.capabilities.treasuryAsset;
     if (!capability?.contractualMaturity) continue;
     const productType = product.productType;
-    const openingPosition = findPosition(openingState, productType);
     const closingPosition = findPosition(closingState, productType);
-    if (!openingPosition || !closingPosition || !settlementPosition || !settlementType) continue;
+    if (!closingPosition) continue;
 
     let buckets = openingBuckets(openingState, productType);
     const trades = executions.filter(
@@ -122,11 +104,13 @@ export const advanceContractualAssetLifecycle = (args: {
               permitted[0]
             )
           : requestedTenor;
+        trade.executionRate ??= quotedRate(openingState, productType, tenorMonths);
+        trade.tenorMonths = tenorMonths;
         buckets.push({
           tenorMonths,
           monthsToMaturity: tenorMonths,
           notional: trade.executedAmount,
-          rate: trade.executionRate ?? quotedRate(openingState, productType, tenorMonths),
+          rate: trade.executionRate,
         });
         carryingCursor += trade.executedAmount;
       } else {
@@ -136,6 +120,32 @@ export const advanceContractualAssetLifecycle = (args: {
       }
     }
 
+    closingState.assetMaturityLadders ??= {};
+    closingState.assetMaturityLadders[productType] = buckets;
+    if (closingState.fundingLadders?.[productType]) delete closingState.fundingLadders[productType];
+    closingPosition.interestRate = weightedRate(buckets, closingPosition.interestRate);
+  }
+};
+
+/** Accrue the final coupon first, then remove the maturing principal from the
+ * impairment base. Keep proceeds in the asset until funding has settled. */
+export const prepareContractualAssetMaturities = (
+  state: BankState,
+  elapsedMonths: number,
+  valuation: SecuritiesValuationResult,
+): ((events: SimulationEvent[]) => void) => {
+  const dtMonths = Math.max(1, Math.round(elapsedMonths));
+  const settlementType = settlementAssetType();
+  const cash = settlementType && findPosition(state, settlementType);
+  const settlements: Array<(events: SimulationEvent[]) => void> = [];
+  if (!cash || !settlementType) return () => {};
+
+  for (const product of productsWithCapability('treasuryAsset')) {
+    if (!product.capabilities.treasuryAsset?.contractualMaturity) continue;
+    const productType = product.productType;
+    const position = findPosition(state, productType);
+    const buckets = state.assetMaturityLadders?.[productType];
+    if (!position || !buckets) continue;
     const aged = buckets.map((bucket) => ({
       ...bucket,
       monthsToMaturity: bucket.monthsToMaturity - dtMonths,
@@ -147,59 +157,45 @@ export const advanceContractualAssetLifecycle = (args: {
     const maturityFraction = totalNotionalBeforeMaturity > EPS
       ? clamp(maturedNotional / totalNotionalBeforeMaturity, 0, 1)
       : 0;
-    const beforeBalance = Math.max(0, closingPosition.balance);
-    const maturedCarryingValue = Math.min(beforeBalance, beforeBalance * maturityFraction);
+    state.assetMaturityLadders![productType] = survivors;
+    const security = position.security;
+    if (survivors.length > 0) {
+      position.interestRate = weightedRate(survivors, position.interestRate);
+      if (security) security.effectiveDurationYears = weightedRemainingYears(survivors, security.effectiveDurationYears);
+    } else {
+      position.interestRate = 0;
+      if (security) security.effectiveDurationYears = 0.25;
+    }
+    if (maturedNotional <= 0) continue;
 
-    closingState.assetMaturityLadders ??= {};
-    closingState.assetMaturityLadders[productType] = survivors;
-    if (closingState.fundingLadders?.[productType]) delete closingState.fundingLadders[productType];
-
-    if (maturedCarryingValue > 0) {
-      closingPosition.balance = Math.max(0, beforeBalance - maturedCarryingValue);
-      settlementPosition.balance += maturedCarryingValue;
-      if (closingPosition.security) {
-        closingPosition.security.amortisedCost = Math.max(
-          0,
-          (closingPosition.security.amortisedCost ?? beforeBalance) * (1 - maturityFraction)
-        );
-        closingPosition.security.lossAllowance = Math.max(
-          0,
-          (closingPosition.security.lossAllowance ?? 0) * (1 - maturityFraction)
-        );
-        closingPosition.security.pendingRecycling = Math.max(
-          0,
-          (closingPosition.security.pendingRecycling ?? 0) * (1 - maturityFraction)
-        );
+    if (security) {
+      const cost = security.amortisedCost ?? totalNotionalBeforeMaturity;
+      // The whole opening allowance remains until recogniseSecurityImpairment
+      // releases the expired portion through P&L and (for FVOCI) OCI.
+      security.amortisedCost = Math.max(0, cost - maturedNotional);
+      if (security.classification !== 'HTM') {
+        // Only the surviving portion can retain a fair value mark.
+        const reversal = (cost - position.balance) * maturityFraction;
+        position.balance += reversal;
+        if (security.classification === 'FVOCI') valuation.fvociOciMovement += reversal;
+        else valuation.fvtplValuationImpact += reversal;
+        const adjustments = valuation.nonCashAdjustmentsByProduct;
+        adjustments[productType] = (adjustments[productType] ?? 0) - reversal;
       }
-      if (closingPosition.encumbrance?.encumberedAmount) {
-        closingPosition.encumbrance.encumberedAmount = Math.max(
-          0,
-          closingPosition.encumbrance.encumberedAmount * (1 - maturityFraction)
-        );
+    }
+
+    settlements.push((events) => {
+      position.balance = Math.max(0, position.balance - maturedNotional);
+      cash.balance += maturedNotional;
+      if (position.encumbrance?.encumberedAmount) {
+        position.encumbrance.encumberedAmount *= 1 - maturityFraction;
       }
       events.push(lifecycleEvent(
         productType,
-        `${PRODUCTS[productType].label} principal matured into ${PRODUCTS[settlementType].label}: £${(maturedCarryingValue / 1e6).toFixed(1)}m; proceeds left uninvested`,
-        closingState.time.step
+        `${product.label} principal matured into ${PRODUCTS[settlementType].label}: £${(maturedNotional / 1e6).toFixed(1)}m; proceeds left uninvested`,
+        state.time.step
       ));
-    }
-
-    if (survivors.length > 0) {
-      closingPosition.interestRate = weightedRate(survivors, closingPosition.interestRate);
-      if (closingPosition.security) {
-        closingPosition.security.effectiveDurationYears = weightedRemainingYears(
-          survivors,
-          closingPosition.security.effectiveDurationYears ?? fallbackTenor / 12
-        );
-      }
-    } else if (closingPosition.balance <= EPS) {
-      closingPosition.interestRate = 0;
-      if (closingPosition.security) closingPosition.security.effectiveDurationYears = 0.25;
-    }
-
-    maturedNotionalTotal += maturedNotional;
-    maturedCarryingValueTotal += maturedCarryingValue;
+    });
   }
-
-  return { maturedNotional: maturedNotionalTotal, maturedCarryingValue: maturedCarryingValueTotal };
+  return events => settlements.forEach(settle => settle(events));
 };

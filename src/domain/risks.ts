@@ -198,7 +198,9 @@ export interface RiskMetrics {
   fundingMaturing3m: number;
   fundingMaturing12m: number;
   mdaTriggered: boolean;
+  /** Executable share of positive profit before distributions at this close. */
   maxPayoutRatio: number;
+  payoutConstraint?: string;
   sectorConcentration: number;
   geographyConcentration: number;
   concentrationHhi: number;
@@ -220,7 +222,8 @@ export interface CapitalPolicyLimits {
   internalTargetStressSensitivity: number;
   internalTargetConfidenceSensitivity: number;
   internalTargetMaxBuffer: number;
-  payoutRestrictionSlope: number;
+  /** Legacy scenario setting. The CET1 floor now determines the executable cap. */
+  payoutRestrictionSlope?: number;
   at1InternalTargetHeadroom: number;
 }
 

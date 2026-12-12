@@ -1,3 +1,4 @@
+import { creditStageShares } from '../../engine/creditStageDiagnostics';
 import type { BankState } from '../../domain/bankState';
 import type { SimulationConfig } from '../../domain/config';
 import type { StepAttribution } from '../../domain/attribution';
@@ -49,10 +50,7 @@ export const buildRiskDashboardData = (state: BankState, config: SimulationConfi
   const equity = state.financial.capital.cet1 + state.financial.capital.at1 + state.financial.capital.accumulatedOCI;
   const roe = equity > 0 ? state.financial.incomeStatement.netIncome * 12 / equity : 0;
   const nim = assets > 0 ? state.financial.incomeStatement.netInterestIncome * 12 / assets : 0;
-  const cohorts = Object.values(state.loanCohorts ?? {}).flatMap((rows) => rows ?? []);
-  const grossCohortLoans = cohorts.reduce((sum, cohort) => sum + cohort.outstandingPrincipal, 0);
-  const stage23Loans = cohorts.filter((cohort) => cohort.stage === 'stage2' || cohort.stage === 'stage3').reduce((sum, cohort) => sum + cohort.outstandingPrincipal, 0);
-  const stage3Loans = cohorts.filter((cohort) => cohort.stage === 'stage3').reduce((sum, cohort) => sum + cohort.outstandingPrincipal, 0);
+  const { stage2Share, stage3Share, stage3Gross } = creditStageShares(state);
   const macro = state.market.macroModel;
   const factors = macro.factors;
   const rStarReal = UK_MACRO_DIAGNOSTICS.neutralRealMean + UK_MACRO_DIAGNOSTICS.neutralRealStd * factors.R;
@@ -99,9 +97,9 @@ export const buildRiskDashboardData = (state: BankState, config: SimulationConfi
       metric('Loan / deposit', formatPct(deposits > 0 ? loans / deposits : 0), 'Net loans ÷ customer deposits', 'info'),
       metric('Liquid assets / assets', formatPct(assets > 0 ? liquidAssets / assets : 0), 'Reserves + gilts', 'info'),
       metric('RWA density', formatPct(assets > 0 ? risk.rwa / assets : 0), 'RWA ÷ total assets', 'info'),
-      metric('Stage 2 + 3 loans', formatPct(grossCohortLoans > 0 ? stage23Loans / grossCohortLoans : 0), 'Share of cohort principal'),
-      metric('Stage 3 loans', formatPct(grossCohortLoans > 0 ? stage3Loans / grossCohortLoans : 0), 'Share of cohort principal'),
-      metric('Provision / Stage 3', formatOptionalPct(stage3Loans > 0 ? state.financial.provisionStock.total / stage3Loans : null), 'Total provisions ÷ Stage 3'),
+      metric('Stage 2 + 3 loans', formatPct(stage2Share + stage3Share), 'Share of gross funded loans'),
+      metric('Stage 3 loans', formatPct(stage3Share), 'Share of gross funded loans'),
+      metric('Provision / Stage 3', formatOptionalPct(stage3Gross > 0 ? state.financial.provisionStock.total / stage3Gross : null), 'Total provisions ÷ Stage 3'),
       metric('Largest depositor', formatOptionalPct(largeDepositorShare), 'Share of total deposits'),
       metric('Retail deposits insured', formatOptionalPct(insuredRetailShare), 'Approx. FSCS-protected share'),
     ],

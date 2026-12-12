@@ -7,6 +7,43 @@ import { buildCapitalMarketsBook } from './capitalMarkets';
 import { applyCapitalPolicyDistributions, createSimulationEngine } from './simulation';
 
 describe('Capital policy and buffer stack', () => {
+  const closeWithTarget = (cet1: number, dividendPayoutRatio = 1) => createSimulationEngine().step({
+    state: cloneBankState(initialState),
+    config: baseConfig,
+    actions: [
+      { type: 'setRiskAppetite', targets: { cet1, leverage: .04, lcr: 1.1, nsfr: 1.05 } },
+      { type: 'setCapitalPolicy', dividendPayoutRatio, at1CouponMode: 'auto' },
+    ],
+    shocks: [],
+  });
+
+  it('reports one binding CET1 block consistently to shareholders and the player', () => {
+    const { nextState: state, events } = closeWithTarget(.15);
+    expect(state.financial.incomeStatement.netIncome).toBeGreaterThan(0);
+    expect(state.financial.incomeStatement.dividendsPaid).toBe(0);
+    expect(state.risk.riskMetrics.maxPayoutRatio).toBe(0);
+    expect(state.risk.riskMetrics.payoutConstraint).toBe('internal target for CET1');
+    const warnings = events.filter(e => e.severity === 'warning' && /dividend|payout/i.test(e.message));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].message).toContain('paid 0.00%');
+    const quote = buildCapitalMarketsBook(state, baseConfig, {
+      instrument: 'cet1', targetAmount: 50e6, maxDiscount: .5,
+    });
+    expect(quote.equityPostIssueDps).toBe(0);
+  });
+
+  it('reports the actual partial payout before settlement consumes the available CET1', () => {
+    const { nextState: state } = closeWithTarget(.147);
+    const { netIncome, dividendsPaid } = state.financial.incomeStatement;
+    expect(dividendsPaid).toBeGreaterThan(0);
+    expect(dividendsPaid).toBeLessThan(netIncome);
+    expect(state.risk.riskMetrics.cet1Ratio).toBeCloseTo(.147, 10);
+    expect(state.risk.riskMetrics.maxPayoutRatio).toBeCloseTo(dividendsPaid / netIncome, 10);
+    const smaller = closeWithTarget(.147, .1);
+    expect(smaller.nextState.financial.incomeStatement.dividendsPaid).toBeCloseTo(netIncome * .1, 3);
+    expect(smaller.events.some(e => e.severity === 'warning' && /dividend|payout/i.test(e.message))).toBe(false);
+  });
+
   it('clips dividend payout when MDA is triggered', () => {
     const state = cloneBankState(initialState);
     const cash = state.financial.balanceSheet.items.find((line) => line.productType === AssetProductType.CashReserves);

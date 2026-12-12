@@ -12,7 +12,7 @@ describe('capital and common book reconciliation', () => {
     expect(bridge.accountingEquity).toBeCloseTo(1.041e9, 3);
     expect(bridge.commonBookEquity).toBeCloseTo(1.017e9, 3);
     expect(initialState.equityMarket.bookValuePerShare).toBeCloseTo(1.017, 9);
-    expect(initialState.equityMarket.priceToBook).toBeCloseTo(0.74 / 1.017, 9);
+    expect(initialState.equityMarket.priceToBook).toBeCloseTo(initialState.equityMarket.sharePrice / 1.017, 9);
     expect(Math.abs(bridge.bookEquityDifference)).toBeLessThan(0.01);
     expect(bridge.bvpsDifference).toBeCloseTo(0, 9);
   });

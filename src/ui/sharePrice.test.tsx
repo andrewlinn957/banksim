@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { initialState } from '../config/initialState';
 import { baseConfig } from '../config/baseConfig';
+import { createSimulationEngine } from '../engine/simulation';
 import SharePricePanel from '../components/SharePricePanel';
 
 const card = (html: string, label: string) => {
@@ -38,5 +39,22 @@ describe('share valuation reporting', () => {
     expect(card(html, 'TTM EPS')).toContain('N/A');
     expect(card(html, 'TTM EPS')).toContain('6 of 12 months recorded');
     expect(card(html, 'Quoted P/E (TTM)')).toContain('N/A');
+  });
+
+  it('shows standalone percentage moves and leaves missing historical sentiment unreported', () => {
+    const { nextState: state } = createSimulationEngine().step({
+      state: initialState, config: baseConfig, actions: [], shocks: [],
+    });
+    const valuation = state.periodFlows!.shareValuation!;
+    const render = () => renderToStaticMarkup(
+      <SharePricePanel state={state} history={[initialState, state]} config={baseConfig} />
+    );
+    valuation.fundamentalLogReturn = Math.log(1.1);
+    valuation.sentimentLogReturn = Math.log(.95);
+    const html = render();
+    expect(html).toContain('Valuation move</td><td class="numeric">+10.00%');
+    expect(html).toContain('Market sentiment</td><td class="numeric">-5.00%');
+    delete valuation.sentimentLogReturn;
+    expect(render()).not.toContain('Market sentiment');
   });
 });

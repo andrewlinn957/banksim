@@ -28,6 +28,8 @@ const SharePricePanel = ({ state, history, config }: Props) => {
   const seriesMap = report.series;
   const drivers = report.drivers;
 
+  const hasMoves = drivers.valuationMove !== undefined || drivers.sentimentMove !== undefined;
+
   const selectedSeriesOption = SHARE_PRICE_SERIES_OPTIONS.find((option) => option.key === activeSeries) ?? SHARE_PRICE_SERIES_OPTIONS[0];
   const selectedSeries = seriesMap[selectedSeriesOption.key];
   const selectedSeriesMoM = buildMonthChange(selectedSeries);
@@ -88,6 +90,19 @@ const SharePricePanel = ({ state, history, config }: Props) => {
       <div className="card stack">
         <div className="eyebrow">Model Inputs</div>
         <h3>Share Price Driver Snapshot</h3>
+        {hasMoves ? (
+          <p className="muted">
+            The valuation and sentiment moves compound after any dilution from new shares.
+            {state.status.hasFailed
+              ? ' Bank failure overrides the usual monthly price limit.'
+              : ' The monthly price limit applies to the combined move.'}
+          </p>
+        ) : state.time.step === 0 && (
+          <p className="muted">
+            Opening EPS estimates annual earnings on the existing book after costs, expected credit losses,
+            tax and AT1 coupons. Trailing EPS needs twelve months of results.
+          </p>
+        )}
         <table className="data-table">
           <thead>
             <tr>
@@ -97,6 +112,20 @@ const SharePricePanel = ({ state, history, config }: Props) => {
             </tr>
           </thead>
           <tbody>
+            {drivers.valuationMove !== undefined && (
+              <tr>
+                <td>Valuation move</td>
+                <td className="numeric">{formatSignedPct(drivers.valuationMove)}</td>
+                <td className="numeric">New information and gradual adjustment towards fair value</td>
+              </tr>
+            )}
+            {drivers.sentimentMove !== undefined && (
+              <tr>
+                <td>Market sentiment</td>
+                <td className="numeric">{formatSignedPct(drivers.sentimentMove)}</td>
+                <td className="numeric">Investor buying or selling pressure</td>
+              </tr>
+            )}
             <tr>
               <td>Profitability (ROE proxy)</td>
               <td className="numeric">{formatPct(drivers.roeProxy)}</td>

@@ -4,7 +4,7 @@ import { Department } from '../game/departments';
 import type { CapitalMarketsInstrument } from '../domain/capitalMarkets';
 import { buildLatestCapitalMarketsReceipt, type PlayerCapitalMarketsQuote } from '../presentation/quotes';
 import { getCapitalMarketsInstrument } from '../capitalMarkets/catalogue';
-import { formatCurrency, formatPct } from '../utils/formatters';
+import { formatPct } from '../utils/formatters';
 import { parseMoneyInput } from '../utils/parsers';
 import { marketRateFor, resolveRatePricing, toggleRatePricing, SPREAD_PREFIX, spreadText, type RatePricingField } from '../application/ratePricing';
 import {
@@ -127,12 +127,14 @@ const PricingField = ({label, field, state, market, update, disabled, error}: Fi
 };
 const moneyMillions=(value:number)=>`£${(value/1e6).toFixed(2)}m`;
 
-const editableMoney = (amount:number):string => amount>=1e9?`${(amount/1e9).toFixed(2).replace(/\.00$/,'')}bn`:`${(amount/1e6).toFixed(1).replace(/\.0$/,'')}m`;
+// The ticket parser accepts comma-separated pounds. Avoid rounding a limit up
+// to the next £100k or £10m when converting it to an editable amount.
+const editableMoney = (amount: number): string => Math.floor(Math.max(0, amount)).toLocaleString('en-GB');
 const MoneyField = ({label,hint,field,state,update,disabled,error,placeholder,maxAmount}:{label:string;hint:string;field:keyof ActionFormState;state:ActionFormState;update:(key:keyof ActionFormState,value:string)=>void;disabled?:boolean;error?:string;placeholder?:string;maxAmount?:number}) => {
-  const capacityHint=maxAmount!==undefined&&Number.isFinite(maxAmount)?`${hint} Maximum executable now: ${formatCurrency(Math.max(0,maxAmount))}.`:hint;
+  const capacityHint=maxAmount!==undefined&&Number.isFinite(maxAmount)?`${hint} Maximum executable now: £${editableMoney(maxAmount)}.`:hint;
   return <label className="field">
     <strong>{label}</strong>
-    <div className="money-input-row"><input inputMode="decimal" value={state[field]} disabled={disabled} aria-invalid={!!error} onChange={e=>update(field,e.target.value)} onBlur={()=>{if(maxAmount===undefined)return;const parsed=parseMoneyInput(state[field]);if(parsed.value!==undefined&&parsed.value>maxAmount)update(field,editableMoney(Math.max(0,maxAmount)));}} placeholder={placeholder}/>{maxAmount!==undefined&&maxAmount>0&&!disabled&&<button type="button" className="button ghost" onClick={()=>update(field,editableMoney(maxAmount))}>Max</button>}</div>
+    <div className="money-input-row"><input inputMode="decimal" value={state[field]} disabled={disabled} aria-invalid={!!error} onChange={e=>update(field,e.target.value)} onBlur={()=>{if(maxAmount===undefined)return;const parsed=parseMoneyInput(state[field]);if(parsed.value!==undefined&&parsed.value>maxAmount)update(field,editableMoney(Math.max(0,maxAmount)));}} placeholder={placeholder}/>{maxAmount!==undefined&&maxAmount>=1&&!disabled&&<button type="button" className="button ghost" onClick={()=>update(field,editableMoney(maxAmount))}>Max</button>}</div>
     <small>{capacityHint}</small>
     {error&&<span role="alert">{error}</span>}
   </label>;

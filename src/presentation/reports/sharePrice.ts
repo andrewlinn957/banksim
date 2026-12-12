@@ -1,5 +1,6 @@
 import type { ReportingState } from '../../domain/monthlyReportingRecord';
 import type { BankState } from '../../domain/bankState';
+import { simulationMath } from '../../engine/portableMath';
 import { BalanceSheetSide } from '../../domain/enums';
 import type { SimulationConfig } from '../../domain/config';
 import type { SeriesPoint } from '../../types/statements';
@@ -37,6 +38,11 @@ export const buildMonthChange = (series: SeriesPoint[]): number | null => {
 
 export const quotedPe = (price: number, eps: number | null | undefined): number =>
   eps != null && eps > 0 ? price / eps : Number.NaN;
+
+// The engine combines these in log space. Show each as a standalone
+// percentage move and leave unrecorded contributions blank on older saves.
+const contribution = (logReturn?: number) =>
+  logReturn == null ? undefined : simulationMath.exp(logReturn) - 1;
 
 export const buildSharePriceReportData = (state: BankState, history: ReportingState[], config: SimulationConfig) => {
   const smoothedEps = state.equityMarket.smoothedAnnualisedEps ?? state.equityMarket.epsTtm;
@@ -77,6 +83,8 @@ export const buildSharePriceReportData = (state: BankState, history: ReportingSt
       gdpGrowthMoM: valuation?.gdpGrowthMoM ?? state.market.gdpGrowthMoM,
       unemploymentRate: valuation?.unemploymentRate ?? state.market.unemploymentRate,
       creditSpread: valuation?.creditSpread ?? state.market.creditSpread,
+      valuationMove: contribution(valuation?.fundamentalLogReturn),
+      sentimentMove: contribution(valuation?.sentimentLogReturn),
       costOfEquity: valuation?.costOfEquity,
       earningsReliability: valuation?.earningsReliability,
       recordedEarningsMonths: state.equityMarket.trailingEarningsMonths ?? 0,

@@ -61,6 +61,29 @@ describe('IFRS 9 modification and POCI measurement', () => {
     expect(checkInvariants(next)).toEqual([]);
   });
 
+  it('rejects invalid modifications without changing the close, even if yield calculation fails', () => {
+    const productType = AssetProductType.ConsumerLoans;
+    const cohort = initialState.loanCohorts[productType]!.find(c => c.cohortId === -37)!;
+    const engine = createSimulationEngine();
+    const input = { state: initialState, config: baseConfig, shocks: [] };
+    const baseline = engine.step({ ...input, actions: [] }).nextState;
+    const principal = cohort.outstandingPrincipal;
+    const modifiedGross = contractualPresentValue(principal, .06, cohort.annualInterestRate, 24);
+    for (const [newRemainingMonths, feeReceived, reason] of [
+      [48, 0, /exceeds the 84 month limit/],
+      [24, principal * 2, /positive, finite carrying amount/],
+      // Positive residual price, but too small to solve within the EIR bounds.
+      [24, modifiedGross - .00001, /No stable credit-adjusted EIR/],
+    ] as const) {
+      const { nextState, events } = engine.step({ ...input, actions: [{
+        type: 'modifyLoanCohort', productType, cohortId: cohort.cohortId,
+        newCouponAnnual: .06, newRemainingMonths, feeReceived, nonDerecognition: true,
+      }] });
+      expect(events.some(e => e.severity === 'warning' && reason.test(e.message))).toBe(true);
+      expect(nextState).toEqual(baseline);
+    }
+  });
+
   it('uses a credit-adjusted initial yield and only subsequent POCI loss changes', () => {
     const rate = creditAdjustedEffectiveRate(95, [100]);
     expect(rate).toBeCloseTo(12 * (100 / 95 - 1), 9);

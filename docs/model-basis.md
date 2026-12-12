@@ -77,7 +77,9 @@ Basis: [IFRS 9](https://www.ifrs.org/content/dam/ifrs/publications/html-standard
 
 Opening allowances are now established before play. Seasoned gross principal is scaled to preserve the supplied net loan balance, cash and total equity. This is a synthetic opening estimate, not a claim to reproduce historical Metro allowances. Scenario overrides receive the same treatment; funding ladders scale with funding stocks and cash balances the opening books. Two legacy scenarios used hundreds of billions of exposures against the newer small-bank balance sheet; those amounts now match the bank's scale.
 
-Undrawn offer ECL uses the loan term, probability-weighted PD paths and effective interest discounting, with expected take-up derived from competing monthly drawdown and cancellation rates. The prudential CCF is not used as an IFRS drawdown estimate. The pipeline is still pooled: SICR is a relative portfolio PD signal, not borrower-level origination tracking. Movement in the provision liability enters profit, not cash, and is released as offers leave the pipeline. Funded-loan provisions remain separately reconciled.
+Each approval keeps its rate, borrower risk and mortgage terms for six monthly closes including approval. Cash constraints reduce draws proportionally. Older saves with aggregate commitments use the last saved terms. Undrawn ECL discounts each offer at its agreed rate and limits expected take-up to the remaining offer period. SICR uses relative portfolio PD deterioration. Provision movements enter profit and release as offers leave the pipeline. Funded-loan provisions remain separately reconciled.
+
+Opening mortgages assume 85% LTV and staggered two-year fixes. After the last fixed payment the coupon follows the market mortgage rate monthly. Interest rate sensitivities use outstanding fixes and the effective duration of gilt holdings. Gilts earn their own coupon from purchase and redeem at par.
 
 Under [UK CRR Article 127](https://www.legislation.gov.uk/eur/2013/575/article/127/data.html), qualifying defaulted mortgages receive 100% risk weight on net exposure. Unsecured corporate defaults receive 150% below 20% provision coverage and 100% at or above it. Individual model ECL weights allocate the booked product allowance to cohorts and workouts. Stage 3/workout status is the model's default proxy; it does not reproduce every Article 178 test.
 
@@ -120,3 +122,13 @@ The `originateBorrowerLoan` engine action creates a separately identified borrow
 
 ### IFRS 9 derecognition and modification fees
 The `derecognizeLoanCohort` action requires an explicit assessment that the contractual cash-flow rights have expired or that a transfer qualifies for derecognition. It removes the loan's gross amortised cost, books sale proceeds net of transaction costs, and allows the ordinary loss allowance close to release the old ECL. Its recorded gain/loss is therefore stated before that allowance release. New assets are originated separately at their initial fair values. The engine does not infer derecognition from a 10% cash-flow-change heuristic (which applies to liabilities, not financial assets). For continuing modifications, qualifying fees and incremental costs adjust the gross carrying amount and are amortised at a newly calculated prospective yield; original EIR and origination SICR references are retained for the IFRS 9 5.4.3 remeasurement.
+
+## Share price and investor expectations
+
+The opening quote uses the same valuation as subsequent closes. Investors estimate annual interest on booked balances, loan fees, expected credit and workout costs, fixed and servicing expenses, the cost of replacing maturing principal, taxes and AT1 coupons. They assume a stable book with no trading gains. The estimate uses no future draws and adds no entries to reported income or trailing EPS.
+
+The following defaults are gameplay assumptions. The initial 15% earnings uncertainty gives way to observed variability over twelve months. A surprise adds 25% of its relative size on the upside and 75% on the downside. At most 55% of earnings above the required return persist in the valuation. Spreads, capital pressure and shortfalls against 100% LCR or NSFR increase the required return.
+
+For an ordinary monthly close, the price absorbs 35% of the change in log fair value and closes 18% of the remaining log gap. An independent seeded sentiment draw has 4% monthly log volatility and a correction for the mean of the exponential. The normal price collar then applies. Issuance first adds only net cash to market capitalisation and divides by the enlarged share count. A failed bank immediately falls to 25% of the lower of its previous quote and stressed value, subject to the 5p floor.
+
+The Share price report separates fundamental repricing and sentiment. The run export records both as log returns before the trading limit. Strategy calibration measures changes in the quoted price and excludes dividends.

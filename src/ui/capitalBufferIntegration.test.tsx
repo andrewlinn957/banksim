@@ -34,12 +34,14 @@ it('applies an O-SII increase consistently to requirements, payout restrictions 
 
   let before = calculateRiskMetrics({ state, config: baseConfig });
   state.financial.capital.accumulatedOCI = 0;
-  state.financial.capital.cet1 = (before.cet1Requirement + 0.005) * before.rwa;
+  // Stay above the dynamic internal target but below the upcoming 100bp O-SII increase.
+  state.financial.capital.cet1 = (before.cet1Requirement + 0.009) * before.rwa;
   before = calculateRiskMetrics({ state, config: baseConfig });
   state.risk.riskMetrics = before;
 
   expect(before.osiiBufferRate).toBe(0);
   expect(before.mdaTriggered).toBe(false);
+  expect(before.internalCet1Headroom).toBeGreaterThan(0);
   expect(before.maxPayoutRatio).toBeGreaterThan(0);
   const beforeDashboard = capitalDashboardData(state, baseConfig);
   expect(beforeDashboard.cards[0].requirement).toBeCloseTo(before.cet1Requirement, 12);
@@ -64,5 +66,6 @@ it('applies an O-SII increase consistently to requirements, payout restrictions 
   const html = renderToStaticMarkup(<CapitalDashboard state={state} config={baseConfig} />);
   expect(html).toContain(`O-SII buffer</th><td>${formatPct(after.osiiBufferRate ?? 0)}`);
   expect(html).toContain(`Bank policy payout cap: ${formatPct(after.maxPayoutRatio)}`);
+  expect(html).toContain('MDA restrictions');
   expect(html).toContain(`requirement ${formatPct(after.cet1Requirement)}`);
 });

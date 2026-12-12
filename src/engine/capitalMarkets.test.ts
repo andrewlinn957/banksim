@@ -48,7 +48,9 @@ describe('capital-markets bookbuild', () => {
     const state = cloneBankState(initialState);
     const priorIssue = buildCapitalMarketsBook(state, baseConfig, { instrument: 'cet1', targetAmount: 740e6, maxDiscount: 0.5 });
     state.equityMarket.sharesOutstanding = 2e9;
-    state.equityMarket.marketCap = 1.48e9;
+    // One billion new shares at 74p. Ex-issue market value includes only net cash.
+    state.equityMarket.marketCap += 732.6e6;
+    state.equityMarket.sharePrice = state.equityMarket.marketCap / state.equityMarket.sharesOutstanding;
     const priorNetProceeds = 732.6e6;
     state.financial.capital.cet1 += priorNetProceeds;
     const reserveRate = state.financial.balanceSheet.items.find(item => item.productType === AssetProductType.CashReserves)?.interestRate ?? 0;

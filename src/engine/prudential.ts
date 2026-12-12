@@ -1,7 +1,7 @@
 import { simulationMath } from './portableMath';
 import { BankState } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
-import { BalanceSheetSide, MaturityBucket, ProductType } from '../domain/enums';
+import { AssetProductType, BalanceSheetSide, LiabilityProductType, MaturityBucket, ProductType } from '../domain/enums';
 import { hasCapability } from '../products/capabilities';
 import { getLiquidityRule } from '../products/regulatory';
 import {
@@ -327,8 +327,25 @@ export const prudentialLiquidityLines = (s: BankState, c: SimulationConfig) => {
     if (asset) {
       const enc = Math.min(b, Math.max(0, i.encumbrance?.encumberedAmount ?? 0));
       const months = i.encumbrance?.remainingMonths ?? 12;
-      const encumberedShare = b > 0 ? enc / b : 0;
-      rsfContributions = applyNsfrEncumbrance(rsfContributions, encumberedShare, months);
+      const drawings = p === AssetProductType.Gilts ? s.fundingLadders[LiabilityProductType.BankOfEnglandFunding] : undefined;
+      if (drawings?.length && enc > 0 && drawings.every(loan => loan.pledgedGilts !== undefined)) {
+        // Split the book once, so the longest facility only affects its own pledge.
+        let remaining = enc;
+        const split = (amount: number) => rsfContributions.map(c => ({
+          ...c, amount: c.amount * amount / b, weighted: c.weighted * amount / b,
+        }));
+        const parts: NsfrContribution[] = [];
+        for (const loan of drawings) {
+          const pledge = Math.min(remaining, loan.pledgedGilts!);
+          if (pledge > 0) parts.push(...applyNsfrEncumbrance(split(pledge), 1, loan.monthsToMaturity));
+          remaining -= pledge;
+        }
+        if (remaining > 0) parts.push(...applyNsfrEncumbrance(split(remaining), 1, months));
+        if (b > enc) parts.push(...split(b - enc));
+        rsfContributions = parts;
+      } else {
+        rsfContributions = applyNsfrEncumbrance(rsfContributions, b > 0 ? enc / b : 0, months);
+      }
     }
 
     const asf = asfContributions.reduce((sum, contribution) => sum + contribution.weighted, 0);

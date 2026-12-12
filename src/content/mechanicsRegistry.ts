@@ -141,7 +141,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     category: 'Customers',
     title: 'Fixed-term savings',
     plainDescription:
-      'You set a fixed-term savings rate and a term of one, two, or three years. New balances stay in a contractual maturity bucket until they mature.',
+      'You set a fixed-term savings rate and a term of one, two, or three years. A run can withdraw savings early. The game reduces future repayments across all outstanding maturities in proportion to the amounts paid out.',
     whyItMatters:
       'Fixed-term savings give the bank more stable funding. They also create a future maturity wall and lock in the deposit rate for longer.',
     driverSummary: [
@@ -166,8 +166,8 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     driverSummary: [
       'The game compares your loan rate with the market rate.',
       'Selectivity uses a scale from 0 to 1. A value of 0 is loose. A value of 1 is tight.',
-      'Demand changes with the economy and the price gap.',
-      'Approved loans first become commitments. Customers then draw the loans if the bank has cash.',
+      'Demand falls to zero if you price far enough above the market. Such offers also lose renewals.',
+      'Customers keep their approved rate and mortgage terms when they draw later. Undrawn offers expire after six monthly closes, including the approval month.',
     ],
     formula: 'Loan price gap = your loan rate - market loan rate',
     relatedMetrics: [metric('Approvals'), metric('Undrawn commitments'), metric('Loan balance'), metric('Net interest income')],
@@ -184,7 +184,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     driverSummary: [
       'The LTV limit applies to new mortgage business.',
       'Higher LTV loans are more exposed to a fall in house prices.',
-      'A longer fixed period makes mortgage cash flows stay fixed for longer.',
+      'After the last fixed payment, the remaining mortgage balance tracks the market mortgage rate each month.',
       'Long fixed periods can make EVE more sensitive to a rise in rates.',
     ],
     formula: 'LTV = mortgage amount / property value',
@@ -219,7 +219,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
       'Reserves give immediate liquidity. Gilts can add yield but create fair-value and interest-rate risk. Long-duration gilts create more EVE risk.',
     driverSummary: [
       'Purchases use a 2-, 5- or 10-year maturity; sales are proportional across holdings and limited by unencumbered gilts. There is no automatic target-share rebalancing.',
-      'Unencumbered reserves and eligible gilts can count as HQLA.',
+      'New gilts earn their own coupon from the purchase month. At maturity you receive the final coupon and the face value in cash. Unencumbered reserves and eligible gilts can count as HQLA.',
       'Encumbered gilts do not count as available HQLA.',
       'Longer gilt duration increases the balance-sheet response to a rate shock.',
     ],
@@ -238,7 +238,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     driverSummary: [
       'Fixed-term savings are the main contractual retail funding tool in this version of the game.',
       'Long-term debt gives another source of stable funding when retail funding is not enough.',
-      'The game reports funding that matures within 3 months and 12 months.',
+      'The game reports funding that matures within 3 months and 12 months. In Wholesale Funding Reliance, liquidity going into month six determines the refinancing terms on £2.4bn.',
       'Weak funding confidence can reduce investor demand or raise the clearing spread. An issue can execute fully, partially or fail; see the capital market execution topic.',
     ],
     relatedMetrics: [metric('Funding <=3m'), metric('Funding <=12m'), metric('NSFR'), metric('Funding confidence')],
@@ -254,8 +254,8 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
       'The drawing increases reserves but encumbers collateral. It can solve a short-term cash need without creating new equity.',
     driverSummary: [
       'STR is short-term secured funding.',
-      'ILTR stays outstanding for six months in the game.',
-      'A haircut limits the amount that you can borrow against gilts.',
+      'ILTR runs for six months. If pledged gilts mature, the bank substitutes other gilts or pays down the uncovered borrowing.',
+      'Queued sales and drawings reserve gilts. The bank applies a haircut to the collateral left for borrowing.',
       'Choose STR or ILTR, enter the amount within the displayed drawing limit and queue the transaction. The game releases collateral as the borrowing matures.',
     ],
     formula: 'Maximum secured drawing is limited by eligible collateral after the haircut',
@@ -313,7 +313,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
       'A lower payout builds CET1 faster. A higher payout returns more cash to shareholders but leaves less capital for growth and losses.',
     driverSummary: [
       'Paid dividends reduce cash and CET1.',
-      'The game can reduce or stop distributions when capital headroom is too low.',
+      'The dividend cap reflects available cash and the surplus over CET1 and leverage floors. Distributions stop inside the combined buffer.',
       'AT1 coupons run automatically in the current game.',
       'Your internal CET1 target can restrict payout before the regulatory minimum is breached.',
     ],
@@ -452,16 +452,16 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     category: 'Market & Reports',
     title: 'Share price',
     plainDescription:
-      'The game estimates fair value using common book value, sustainable earnings, required returns, earnings reliability and excess capital. The market price moves towards fair value subject to model limits.',
+      'The market prices in part of each change in fair value immediately and closes the remaining gap gradually. Investor sentiment also moves the price each month.',
     whyItMatters:
-      'A safe bank can still destroy shareholder value. A high share price also does not prove that the bank is safe.',
+      'Strong profits can still disappoint investors if they expected more. A one-off gain carries less weight than sustained earnings.',
     driverSummary: [
-      'Higher sustainable earnings and return on common equity can raise fair value; higher required returns or less reliable earnings can reduce it.',
-      'Smoothed annualised EPS is a model earnings signal. Actual trailing twelve-month (TTM) EPS is available only after twelve observed months and uses trailing common earnings and time-weighted shares.',
-      'The Share price report distinguishes model P/E, quoted P/E based on smoothed or TTM EPS, and price-to-book. Quoted P/E is unavailable when the relevant EPS is not positive.',
-      'Weak capital headroom can reduce fair value.',
-      'New equity can dilute existing shares because the issue price can include a discount.',
-      'The market price moves toward model fair value over time.',
+      'The opening estimate of annual earnings per share (EPS) uses the existing book after operating costs, expected losses, tax and AT1 coupons.',
+      'The game updates this estimate as results come in. Trailing twelve-month (TTM) EPS uses actual common earnings and time-weighted shares once twelve months are available.',
+      'Fair value blends sustainable earnings with common book value. Higher required returns and weaker capital reduce the valuation.',
+      'The model P/E helps value earnings. Quoted P/E divides the market price by positive smoothed or trailing EPS.',
+      'Issuing shares at a discount dilutes the price immediately. Fees reduce the cash raised.',
+      'The Share price report shows the valuation and sentiment moves before the monthly limit. The game seed makes sentiment reproducible. Bank failure overrides the limit.',
     ],
     relatedMetrics: [metric('Share price'), metric('Market capitalization'), metric('P/E'), metric('EPS')],
   },

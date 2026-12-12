@@ -1,3 +1,4 @@
+import type { PayoutDecision } from './distributionLimit';
 import { BankState } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
 import { calculateRiskMetrics, evaluateCompliance } from './metrics';
@@ -14,7 +15,8 @@ export const computeMetrics = (
   config: SimulationConfig,
   events: SimulationEvent[],
   advanceConfidenceState = true,
-  emitRegulatoryEvents = true
+  emitRegulatoryEvents = true,
+  payoutDecision?: PayoutDecision
 ): void => {
   let metrics = calculateRiskMetrics({ state, config });
   if (config.behaviour.confidenceStateMachine && advanceConfidenceState) {
@@ -22,6 +24,13 @@ export const computeMetrics = (
     metrics = calculateRiskMetrics({ state, config });
   }
 
+  // Recalculate prudential ratios after settlement, but report the cap that
+  // actually governed this close, before payouts consumed the headroom.
+  if (payoutDecision) {
+    metrics.maxPayoutRatio = payoutDecision.maxPayoutRatio;
+    metrics.payoutConstraint = payoutDecision.payoutConstraint;
+    metrics.payoutBlockedByInternalTarget = payoutDecision.payoutBlockedByInternalTarget;
+  }
   state.risk.riskMetrics = metrics;
   state.risk.compliance = evaluateCompliance(metrics, config.riskLimits);
   state.behaviour.fundingConfidenceScore = metrics.fundingConfidenceScore;
@@ -43,15 +52,6 @@ export const computeMetrics = (
       createSimulationEvent(
         'warning',
         'PRA buffer in use: prepare a capital recovery plan. This supervisory target is separate from automatic combined-buffer distribution restrictions.',
-        ['capital']
-      )
-    );
-  }
-  if (metrics.payoutBlockedByInternalTarget) {
-    events.push(
-      createSimulationEvent(
-        'warning',
-        `Internal capital target active: payout cap ${(metrics.maxPayoutRatio * 100).toFixed(0)}%`,
         ['capital']
       )
     );

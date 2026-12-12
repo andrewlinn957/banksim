@@ -8,10 +8,13 @@ describe('scenario briefings', () => {
     const briefing = buildScenarioBriefing(wholesale)!;
 
     expect(briefing.openingPressure).toContain('£2.4bn');
-    expect(briefing.timeline.map((beat) => beat.stepNumber)).toEqual([0, 2]);
+    expect(briefing.timeline.map((beat) => beat.stepNumber)).toEqual([0, 2, 5]);
     expect(briefing.timeline[0].scheduled).toEqual(['Spread shock', 'Deposit outflows']);
     expect(briefing.timeline[1].conditional).toEqual([
-      'Funding Cliff · Refinancing pressure + Deposit outflows',
+      'Deposit Pressure · Deposit outflows',
+    ]);
+    expect(briefing.timeline[2].conditional).toEqual([
+      'Funding Cliff · Refinancing pressure',
       'Funding Stabilises · Refinancing pressure',
     ]);
   });

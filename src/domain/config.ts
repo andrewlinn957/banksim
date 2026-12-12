@@ -262,6 +262,10 @@ export interface SharePriceModelParameters {
   meanReversionSpeedMonthly: number;
   maxMonthlyMove: number;
   epsSmoothingMonthly: number;
+  sentimentVolatilityMonthly?: number;
+  fairValueRevisionWeight?: number;
+  openingEarningsUncertainty?: number;
+  excessEarningsRetention?: number;
   epsFloor: number;
   priceFloor: number;
   costOfEquity: number;

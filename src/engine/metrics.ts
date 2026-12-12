@@ -1,5 +1,7 @@
+import { distributionLimit } from './distributionLimit';
 import { hedgeExposures } from './hedgeValuation';
 import { assetCreditRwa } from './creditRwa';
+import { remainingMortgageFixMonths } from './loanCohorts';
 import { ownFundsRequirements } from './prudential';
 import { centralBankExclusion, committedExposure, commitmentLiquidity, prudentialLiquidityLines } from './prudential';
 import { pillar2AAssessmentForMetrics } from './pillar2A';
@@ -92,6 +94,36 @@ const computeFundingMaturityMetrics = (state: BankState): { fundingMaturing3m: n
   return out;
 };
 
+const repricingShare = (years: number): number => clamp(1 / (1 + years), .04, 1);
+
+// Allocate the net book across contracts by principal. Apply the nonlinear NII
+// proxy separately to each fixing. Recoveries have no floating coupon to reset.
+const mortgageSensitivities = (state: BankState, balance: number) => {
+  let principal = 0, durationValue = 0, repricing = 0;
+  for (const cohort of state.loanCohorts[AssetProductType.Mortgages] ?? []) {
+    const amount = Math.max(0, cohort.outstandingPrincipal + (cohort.modificationAdjustment ?? 0));
+    const months = remainingMortgageFixMonths(cohort);
+    // Use the existing amortisation factor until expiry, then monthly resets.
+    const years = months > 0 ? Math.min(5, .85 * months / 12) : .05;
+    principal += amount;
+    durationValue += amount * years;
+    repricing += amount * (months > 0 ? repricingShare(years) : 1);
+  }
+  for (const workout of state.workoutPipelines?.[AssetProductType.Mortgages] ?? []) {
+    const amount = Math.max(0, workout.defaultedPrincipal + (workout.modificationAdjustment ?? 0));
+    principal += amount;
+    durationValue += amount * workout.monthsToResolution / 12;
+  }
+  for (const asset of state.pociAssets ?? []) {
+    if (asset.productType !== AssetProductType.Mortgages) continue;
+    principal += asset.netCarryingAmount;
+    durationValue += asset.netCarryingAmount * asset.currentExpectedCashFlows.length / 12;
+  }
+  if (principal <= 0) return { dv: 0, reprice: 0 };
+  const scale = balance / principal;
+  return { dv: durationValue * scale, reprice: repricing * scale };
+};
+
 const computeIrrbbSensitivities = (
   state: BankState,
   config: SimulationConfig
@@ -99,8 +131,7 @@ const computeIrrbbSensitivities = (
   const duration = (item: BalanceSheetItem): number => {
     switch (item.productType) {
       case AssetProductType.CashReserves: return 0.05;
-      case AssetProductType.Gilts: return Math.max(.25, state.behaviour.treasuryPolicy?.giltDurationYears ?? item.security?.effectiveDurationYears ?? 5);
-      case AssetProductType.Mortgages: return Math.max(.5, Math.min(5, (state.behaviour.mortgagePolicy?.fixedPeriodMonths ?? 24) / 12 * .85));
+      case AssetProductType.Gilts: return Math.max(0, item.security?.effectiveDurationYears ?? state.behaviour.treasuryPolicy?.giltDurationYears ?? 5);
       case AssetProductType.ConsumerLoans: return 1.25;
       case AssetProductType.CorporateLoans: return 1.75;
       case LiabilityProductType.RetailCurrentAccounts: return .35;
@@ -117,7 +148,16 @@ const computeIrrbbSensitivities = (
   };
   let assetDv=0, liabilityDv=0, assetReprice=0, liabilityReprice=0;
   for (const item of state.financial.balanceSheet.items) {
-    const b=Math.max(0,item.balance); if(!b) continue; const d=duration(item); const repr=clamp(1/(1+d),.04,1);
+    const b = Math.max(0, item.balance);
+    if (!b) continue;
+    if (item.productType === AssetProductType.Mortgages) {
+      const mortgage = mortgageSensitivities(state, b);
+      assetDv += mortgage.dv;
+      assetReprice += mortgage.reprice;
+      continue;
+    }
+    const d = duration(item);
+    const repr = repricingShare(d);
     if(item.side===BalanceSheetSide.Asset){assetDv+=b*d;assetReprice+=b*repr;} else {liabilityDv+=b*d;liabilityReprice+=b*repr;}
   }
   const hedgeNiiOffset=(state.financial.hedges??[]).reduce((s,h)=>s+(h.direction==='payFixedReceiveFloat'?1:-1)*h.notional,0);
@@ -409,7 +449,6 @@ export const calculateRiskMetrics = ({
     config,
   });
   const fundingConfidenceState = state.behaviour.fundingConfidenceState ?? inferredConfidenceState;
-  const capPolicy = config.riskLimits.capitalPolicy;
   const { internalCet1TargetRatio, internalCet1Headroom } = computeInternalCapitalTarget({
     state,
     config,
@@ -421,15 +460,9 @@ export const calculateRiskMetrics = ({
 
   const { sectorConcentration, geographyConcentration, concentrationHhi } = computeConcentrationMetrics(state);
   const mdaTriggered = cet1Ratio < cet1Requirement;
-  // Conservative bank policy: suspend all distributions inside buffers. This is
-  // not the PRA's MDA amount, which needs four-quarter profits and notifications.
-  const regulatoryMaxPayoutRatio = mdaTriggered ? 0 : 1;
-  const payoutRestrictionSlope = Math.max(1e-4, capPolicy.payoutRestrictionSlope ?? 0.04);
-  const internalMaxPayoutRatio =
-    internalCet1Headroom >= 0 ? 1 : clamp(1 + internalCet1Headroom / payoutRestrictionSlope, 0, 1);
-  const maxPayoutRatio = Math.min(regulatoryMaxPayoutRatio, internalMaxPayoutRatio);
-  const payoutBlockedByInternalTarget =
-    internalMaxPayoutRatio + 1e-9 < 1 && regulatoryMaxPayoutRatio >= 1 - 1e-9;
+  const { decision } = distributionLimit(state, config, {
+    mdaTriggered, internalCet1TargetRatio, rwa, leverageExposure,
+  });
 
   return {
     rwa,
@@ -527,13 +560,12 @@ export const calculateRiskMetrics = ({
     fundingConfidenceState,
     internalCet1TargetRatio,
     internalCet1Headroom,
-    payoutBlockedByInternalTarget,
+    ...decision,
     niiSensitivity100bp,
     eveSensitivity100bp,
     fundingMaturing3m,
     fundingMaturing12m,
     mdaTriggered,
-    maxPayoutRatio,
     sectorConcentration,
     geographyConcentration,
     concentrationHhi,

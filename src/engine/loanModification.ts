@@ -2,7 +2,8 @@ import { simulationMath } from './portableMath';
 import type { LoanCohort } from '../domain/loanCohorts';
 import type { BankState } from '../domain/bankState';
 import type { LoanProductType } from '../products/capabilities';
-import { syncLoanBalancesFromCohorts } from './loanCohorts';
+import { baseConfig } from '../config/baseConfig';
+import { getMaxTermMonths, monthlyPayment, syncLoanBalancesFromCohorts } from './loanCohorts';
 
 const requireFinite = (n: number, name: string): void => {
   if (!Number.isFinite(n) || n < 0) throw new Error(name + ' must be a non-negative finite number');
@@ -29,24 +30,31 @@ export const contractualPresentValue = (
  * IFRS 9 5.4.3: non-derecognition modification of a fixed-rate amortising loan.
  * The original EIR and SICR reference are preserved. This function only handles
  * contracts already assessed as not requiring derecognition. Origination fees,
- * modification fees and floating-rate benchmark reform are not modelled.
+ * modification fees and floating-rate benchmark reform are excluded from this measurement.
  */
 export const remeasureModifiedCohort = (
   cohort: LoanCohort,
   newAnnualCoupon: number,
   newRemainingMonths: number,
+  config = baseConfig,
 ): { modificationGainLoss: number; oldGross: number; modifiedGross: number; originalEir: number } => {
   const originalEir = cohort.originalEffectiveInterestRate ?? cohort.annualInterestRate;
   const oldGross = cohort.outstandingPrincipal + (cohort.modificationAdjustment ?? 0);
   if (cohort.stage === 'stage3' || cohort.unlikelyToPay)
     throw new Error('Stage 3 workouts require a discounted recovery schedule');
+  const termMonths = cohort.ageMonths + newRemainingMonths;
+  const maxTerm = getMaxTermMonths(config, cohort.productType);
+  if (termMonths > maxTerm)
+    throw new Error(`Modified term of ${termMonths} months exceeds the ${maxTerm} month limit`);
   const modifiedGross = contractualPresentValue(
     cohort.outstandingPrincipal, newAnnualCoupon, originalEir, newRemainingMonths);
+  if (!Number.isFinite(modifiedGross) || modifiedGross <= 0)
+    throw new Error('Modified carrying amount must be positive and finite');
   const modificationGainLoss = modifiedGross - oldGross;
   cohort.originalEffectiveInterestRate = originalEir;
   cohort.modificationAdjustment = modifiedGross - cohort.outstandingPrincipal;
   cohort.annualInterestRate = newAnnualCoupon;
-  cohort.termMonths = cohort.ageMonths + newRemainingMonths;
+  cohort.termMonths = termMonths;
   return { modificationGainLoss, oldGross, modifiedGross, originalEir };
 };
 
@@ -99,7 +107,7 @@ export const cumulativePociEclChange = (
 export const applyLoanModification = (
   state: BankState, productType: LoanProductType, cohortId: number,
   newAnnualCoupon: number, newRemainingMonths: number,
-  feeReceived = 0, modificationCostPaid = 0,
+  feeReceived = 0, modificationCostPaid = 0, config = baseConfig,
 ): { modificationGainLoss: number; oldGross: number; modifiedGross: number } => {
   const cohort = state.loanCohorts[productType]?.find(c => c.cohortId === cohortId);
   if (!cohort) throw new Error('No loan cohort with this ID');
@@ -107,29 +115,34 @@ export const applyLoanModification = (
     feeReceived < 0 || modificationCostPaid < 0) throw new Error('Invalid modification fees');
   const cash = state.financial.balanceSheet.items
     .find(item => item.productType === 'CashReserves');
-  // Validate cash before mutating the cohort; rejected actions are atomic.
+  const netCost = modificationCostPaid - feeReceived;
+  const closingCash = (cash?.balance ?? 0) - netCost;
   if ((feeReceived > 0 || modificationCostPaid > 0) &&
-      (!cash || cash.balance + feeReceived < modificationCostPaid))
+      (!cash || !Number.isFinite(closingCash) || closingCash < 0))
     throw new Error('Insufficient cash for modification costs');
-  const result = remeasureModifiedCohort(cohort, newAnnualCoupon, newRemainingMonths);
-  // Capitalise integral costs and origination/modification fees over the new term.
-  // The separate modification gain/loss remains discounted at original EIR.
-  if (feeReceived > 0 || modificationCostPaid > 0) {
-    const amount = modificationCostPaid - feeReceived;
-    cash.balance -= amount;
-    cohort.modificationAdjustment = (cohort.modificationAdjustment ?? 0) + amount;
-    const contractualMonthlyPayment = newAnnualCoupon === 0
-      ? cohort.outstandingPrincipal / newRemainingMonths :
-        cohort.outstandingPrincipal * (newAnnualCoupon / 12) /
-        (1 - simulationMath.pow((1 + newAnnualCoupon / 12), -newRemainingMonths));
-    cohort.postModificationEffectiveRate = creditAdjustedEffectiveRate(
-      cohort.outstandingPrincipal + (cohort.modificationAdjustment ?? 0),
-      Array.from({ length: newRemainingMonths }, () => contractualMonthlyPayment),
+
+  // Remeasure on a copy. A fee can make the carrying amount invalid or the
+  // prospective yield unsolvable even when the contractual terms are valid.
+  const proposal = { ...cohort };
+  const result = remeasureModifiedCohort(proposal, newAnnualCoupon, newRemainingMonths, config);
+  proposal.modificationAdjustment = (proposal.modificationAdjustment ?? 0) + netCost;
+  const carryingAmount = proposal.outstandingPrincipal + proposal.modificationAdjustment;
+  if (!Number.isFinite(carryingAmount) || carryingAmount <= 0)
+    throw new Error('Modification fees must leave a positive, finite carrying amount');
+  proposal.postModificationEffectiveRate = result.originalEir;
+  if (netCost !== 0) {
+    const payment = monthlyPayment(proposal.outstandingPrincipal, newAnnualCoupon, newRemainingMonths);
+    proposal.postModificationEffectiveRate = creditAdjustedEffectiveRate(
+      carryingAmount, Array(newRemainingMonths).fill(payment),
     );
-  } else {
-    cohort.postModificationEffectiveRate = result.originalEir;
   }
-  state.pendingLoanModificationGainLoss = (state.pendingLoanModificationGainLoss ?? 0) + result.modificationGainLoss;
+  const gainLoss = (state.pendingLoanModificationGainLoss ?? 0) + result.modificationGainLoss;
+  if (!Number.isFinite(gainLoss) || !Number.isFinite(proposal.postModificationEffectiveRate))
+    throw new Error('Invalid modification gain or effective rate');
+
+  Object.assign(cohort, proposal);
+  if (cash) cash.balance = closingCash;
+  state.pendingLoanModificationGainLoss = gainLoss;
   syncLoanBalancesFromCohorts(state);
   return result;
 };

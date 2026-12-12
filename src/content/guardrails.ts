@@ -91,18 +91,15 @@ export const buildPreRunGuardrails = (inputs: GuardrailInputs): PreRunGuardrail[
     }
   }
 
-  if (
-    requestedPayout > metrics.maxPayoutRatio + 1e-4 ||
-    (metrics.payoutBlockedByInternalTarget && requestedPayout > 0.05)
-  ) {
+  if (requestedPayout > metrics.maxPayoutRatio + 1e-9) {
     maybePush(guardrails, {
       id: 'payout-clipped',
       severity: 'warning',
       title: 'Requested payout is likely to be clipped',
       reason:
         `Requested payout ${(requestedPayout * 100).toFixed(1)}% exceeds current effective cap ` +
-        `${(metrics.maxPayoutRatio * 100).toFixed(1)}% or internal target restraint is active.`,
-      mitigation: 'Lower payout ratio and retain earnings until internal CET1 headroom improves.',
+        `${(metrics.maxPayoutRatio * 100).toFixed(1)}%.` + (metrics.payoutConstraint ? ` Limited by ${metrics.payoutConstraint}.` : ''),
+      mitigation: 'Reduce the payout ratio or rebuild the available headroom.',
       helpSectionId: 'capital-policy-and-distributions',
     });
   }
