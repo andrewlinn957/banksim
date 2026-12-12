@@ -22,7 +22,21 @@ describe('Fixed-term savings during deposit runs', () => {
         ? [{ type: 'buySellAsset' as const, productType: AssetProductType.Gilts, amountDelta: -180e6 }]
         : [];
       const { shocks } = getScenarioStepPayload({ scenarioId, stepNumber, state, actions });
-      state = engine.step({ state, config: baseConfig, actions, shocks }).nextState;
+      // Isolate the original deposit test from the separate month-six refinancing shock.
+      const baseline = engine.step({ state, config: baseConfig, actions,
+        shocks: shocks.filter(shock => shock.type !== 'rolloverStress') }).nextState;
+      if (stepNumber === 5) {
+        expect(shocks.some(shock => shock.type === 'rolloverStress')).toBe(true);
+        const stressed = engine.step({ state, config: baseConfig, actions, shocks }).nextState;
+        const rollover = (bank: typeof state) => bank.fundingLadders[LiabilityProductType.WholesaleFundingST]!
+          .find(bucket => bucket.tenorMonths === 6)!;
+        expect(rollover(stressed).notional).toBeLessThan(rollover(baseline).notional);
+        expect(rollover(stressed).rate).toBeGreaterThan(rollover(baseline).rate);
+        expect(stressed.status.hasFailed).toBe(true);
+      } else {
+        expect(shocks.some(shock => shock.type === 'rolloverStress')).toBe(false);
+      }
+      state = baseline;
       const contracts = state.fundingLadders[term]!;
       expect(contracts.reduce((sum, bucket) => sum + bucket.notional, 0)).toBeCloseTo(termBalance(state), 2);
 

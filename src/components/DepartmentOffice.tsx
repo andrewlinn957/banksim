@@ -9,7 +9,8 @@ import { nelsonSiegelYield } from '../engine/ukMarketModel';
 import type { RegulatoryMetric } from './RegMetricsPanel';
 import type { PlayerCapitalMarketsQuote } from '../presentation/quotes';
 import { buildTreasuryTransactionLimits } from '../presentation/treasuryLimits';
-import type { QueuedPlayerTransactionSummary, PlayerTransactionKind } from '../application/playerTransactions';
+import type { SimulationConfig } from '../domain/config';
+import { summarizeQueuedPlayerTransactions, type QueuedPlayerTransaction, type PlayerTransactionKind } from '../application/playerTransactions';
 
 interface Props {
  department:Department; state:BankState; history:ReportingState[]; form:ActionFormState;
@@ -17,7 +18,8 @@ interface Props {
  onChange:(form:ActionFormState)=>void;
  onReport:(tab:string,metric?:RegulatoryMetric,origin?:Department)=>void; onHelp:(id:string)=>void;
  capitalMarketsQuote?:PlayerCapitalMarketsQuote;
- queuedTransactions?:QueuedPlayerTransactionSummary[];
+ config?:SimulationConfig;
+ queuedTransactions?:QueuedPlayerTransaction[];
  onQueueTransaction?:(kind:PlayerTransactionKind)=>void; onCancelQueuedTransaction?:(id:number)=>void;
 }
 
@@ -30,18 +32,18 @@ const helpLinks:Record<Department,[string,string]>={
  Capital:['tier2-and-equity','How capital instruments differ'],
 };
 
-export default function DepartmentOffice({department,state,history,form,errors,hasErrors,onChange,onReport,onHelp,capitalMarketsQuote,queuedTransactions,onQueueTransaction,onCancelQueuedTransaction}:Props) {
+export default function DepartmentOffice({department,state,history,form,errors,hasErrors,onChange,onReport,onHelp,capitalMarketsQuote,config=baseConfig,queuedTransactions=[],onQueueTransaction,onCancelQueuedTransaction}:Props) {
  const summary=departmentSummary(department,state,history);
  const period=periodHistory(history,3).at(-1);
  const selectedGiltMaturity = Math.max(.25, Number(form.giltDurationYears) || 5);
  const giltQuotedYield = department==='Treasury' ? nelsonSiegelYield(state.market.giltCurve.nelsonSiegel, selectedGiltMaturity) : undefined;
- const treasuryLimits=buildTreasuryTransactionLimits(state,baseConfig,form);
+ const treasuryLimits=buildTreasuryTransactionLimits(state,config,form,queuedTransactions);
  const [helpId,helpLabel]=helpLinks[department];
  return <div className="department-office">
   <p className="office-status">{summary.status}<small>{period?`${period.label} · ${period.months}/3 months closed`:'Opening position · no months closed'}</small></p>
   <dl className="department-metrics">{summary.metrics.map(m=><div key={m.label}><dt>{m.label}</dt><dd>{m.value}</dd></div>)}</dl>
 
-  <ActionsPanel department={department} bankState={state} state={form} onChange={onChange} disabled={state.status.hasFailed} errors={errors} hasValidationErrors={hasErrors} giltQuotedYield={giltQuotedYield} capitalMarketsQuote={capitalMarketsQuote} maxGiltSaleAmount={treasuryLimits.maxGiltSaleAmount} maxBoeFundingAmount={treasuryLimits.maxBoeFundingAmount} queuedTransactions={queuedTransactions} onQueueTransaction={onQueueTransaction} onCancelQueuedTransaction={onCancelQueuedTransaction}/>
+  <ActionsPanel department={department} bankState={state} state={form} onChange={onChange} disabled={state.status.hasFailed} errors={errors} hasValidationErrors={hasErrors} giltQuotedYield={giltQuotedYield} capitalMarketsQuote={capitalMarketsQuote} maxGiltSaleAmount={treasuryLimits.maxGiltSaleAmount} maxBoeFundingAmount={treasuryLimits.maxBoeFundingAmount} queuedTransactions={summarizeQueuedPlayerTransactions(queuedTransactions)} onQueueTransaction={onQueueTransaction} onCancelQueuedTransaction={onCancelQueuedTransaction}/>
   <section className="department-guidance" aria-label={`${labels[department]} decision guide`}><div><strong>Decision guide</strong></div><button className="button ghost" onClick={()=>onHelp(helpId)}>{helpLabel} →</button></section>
   {department==='Treasury'&&<nav className="area-report-links" aria-label="Treasury reports"><div><strong>Reports</strong></div>{treasuryReports.map(([tab,label,metric])=><button key={metric} className="button ghost" onClick={()=>onReport(tab,metric,'Treasury')}>{label} →</button>)}</nav>}
  </div>;

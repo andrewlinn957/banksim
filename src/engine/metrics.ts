@@ -1,3 +1,4 @@
+import { distributionLimit } from './distributionLimit';
 import { hedgeExposures } from './hedgeValuation';
 import { assetCreditRwa } from './creditRwa';
 import { remainingMortgageFixMonths } from './loanCohorts';
@@ -448,7 +449,6 @@ export const calculateRiskMetrics = ({
     config,
   });
   const fundingConfidenceState = state.behaviour.fundingConfidenceState ?? inferredConfidenceState;
-  const capPolicy = config.riskLimits.capitalPolicy;
   const { internalCet1TargetRatio, internalCet1Headroom } = computeInternalCapitalTarget({
     state,
     config,
@@ -460,15 +460,9 @@ export const calculateRiskMetrics = ({
 
   const { sectorConcentration, geographyConcentration, concentrationHhi } = computeConcentrationMetrics(state);
   const mdaTriggered = cet1Ratio < cet1Requirement;
-  // Conservative bank policy: suspend all distributions inside buffers. This is
-  // not the PRA's MDA amount, which needs four-quarter profits and notifications.
-  const regulatoryMaxPayoutRatio = mdaTriggered ? 0 : 1;
-  const payoutRestrictionSlope = Math.max(1e-4, capPolicy.payoutRestrictionSlope ?? 0.04);
-  const internalMaxPayoutRatio =
-    internalCet1Headroom >= 0 ? 1 : clamp(1 + internalCet1Headroom / payoutRestrictionSlope, 0, 1);
-  const maxPayoutRatio = Math.min(regulatoryMaxPayoutRatio, internalMaxPayoutRatio);
-  const payoutBlockedByInternalTarget =
-    internalMaxPayoutRatio + 1e-9 < 1 && regulatoryMaxPayoutRatio >= 1 - 1e-9;
+  const { decision } = distributionLimit(state, config, {
+    mdaTriggered, internalCet1TargetRatio, rwa, leverageExposure,
+  });
 
   return {
     rwa,
@@ -566,13 +560,12 @@ export const calculateRiskMetrics = ({
     fundingConfidenceState,
     internalCet1TargetRatio,
     internalCet1Headroom,
-    payoutBlockedByInternalTarget,
+    ...decision,
     niiSensitivity100bp,
     eveSensitivity100bp,
     fundingMaturing3m,
     fundingMaturing12m,
     mdaTriggered,
-    maxPayoutRatio,
     sectorConcentration,
     geographyConcentration,
     concentrationHhi,

@@ -78,6 +78,32 @@ describe('shared player session commands', () => {
     if (closedQueued.accepted) expect(closedQueued.actions.some((action) => action.type === 'buySellAsset')).toBe(true);
   });
 
+  it('releases collateral when a queued sale is cancelled, and reserves it when a drawing is queued first', () => {
+    const { session, controller } = makeSession();
+    const sale = (current: typeof session, amountGbp: number) => queuePlayerSessionTransaction(
+      updatePlayerSessionDecisions(current, {}, { gilt: { direction: 'sell', amountGbp } }).session,
+      'giltTrade',
+    );
+    const sold = sale(session, 1.2e9);
+    expect(sold.accepted).toBe(true);
+    const draft = updatePlayerSessionDecisions(sold.session, {}, { boeFunding: { facility: 'ILTR', amountGbp: 485e6 } });
+    expect(draft.accepted).toBe(true);
+    const blocked = queuePlayerSessionTransaction(draft.session, 'boeFunding');
+    expect(blocked).toMatchObject({ accepted: false, issues: [{ field: 'boeFundingAmount' }] });
+    expect(blocked.session).toBe(draft.session);
+
+    const cancelled = cancelPlayerSessionTransaction(blocked.session, sold.session.queuedTransactions[0].id);
+    const drawn = queuePlayerSessionTransaction(cancelled.session, 'boeFunding');
+    expect(drawn.accepted).toBe(true);
+    // £485m requires £500m of the £1.2bn of gilts at a 3% haircut.
+    expect(sale(drawn.session, 700e6 + 1).accepted).toBe(false);
+    const compatible = sale(drawn.session, 700e6);
+    expect(compatible.accepted).toBe(true);
+    const close = closePlayerSessionMonth(compatible.session, controller);
+    expect(close.accepted).toBe(true);
+    expect(close.session.eventLog.some(event => /drawing (rejected|clipped)/i.test(event.message))).toBe(false);
+  });
+
   it('applies the same dependent-field effects as the GUI selectors', () => {
     const { session } = makeSession();
     const tier2 = updatePlayerSessionDecisions(session, {}, {

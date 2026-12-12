@@ -293,21 +293,31 @@ export const scenarios: Scenario[] = [
     ],
     arcStages: [
       {
-        id: 'funding-cliff',
+        id: 'deposit-pressure',
         stepNumber: 2,
+        trigger: {
+          allMetrics: [{ metric: 'lcr', operator: '<', value: 1.15 }],
+        },
+        shocks: [{ type: 'idiosyncraticRun', outflowRateMultiplier: 1.2 }],
+        milestone: 'Weak liquidity triggers further deposit withdrawals.',
+        severity: 'warning',
+      },
+      // Rollover terms apply for one close. The £2.4bn borrowing matures in month six.
+      {
+        id: 'funding-cliff',
+        stepNumber: 5,
         trigger: {
           allMetrics: [{ metric: 'lcr', operator: '<', value: 1.15 }],
         },
         shocks: [
           { type: 'rolloverStress', accessMultiplier: 0.75, spreadBps: 90 },
-          { type: 'idiosyncraticRun', outflowRateMultiplier: 1.2 },
         ],
         milestone: 'Funding markets tighten as confidence in your liquidity position fades.',
         severity: 'warning',
       },
       {
         id: 'funding-stabilises',
-        stepNumber: 2,
+        stepNumber: 5,
         trigger: {
           allMetrics: [{ metric: 'lcr', operator: '>=', value: 1.15 }],
         },

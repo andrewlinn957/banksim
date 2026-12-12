@@ -284,9 +284,11 @@ const shortTermBoeUnwind = (state: BankState) => {
     .reduce((sum, bucket) => sum + Math.max(0, bucket.notional), 0);
   const gilt = state.financial.balanceSheet.items.find(item => item.productType === A.Gilts);
   const encumberedGilts = Math.max(0, gilt?.encumbrance?.encumberedAmount ?? 0);
-  const collateralInflow = totalNotional > 0
-    ? encumberedGilts * Math.min(1, maturingNotional / totalNotional)
-    : 0;
+  // Legacy snapshots recorded only an aggregate encumbrance.
+  const collateralInflow = buckets.every(bucket => bucket.pledgedGilts !== undefined)
+    ? Math.min(encumberedGilts, buckets.reduce((sum, bucket) =>
+      sum + (bucket.monthsToMaturity <= 1 ? bucket.pledgedGilts! : 0), 0))
+    : totalNotional > 0 ? encumberedGilts * Math.min(1, maturingNotional / totalNotional) : 0;
   return {
     securedCashOutflow: maturingNotional,
     level1CollateralInflow: collateralInflow,

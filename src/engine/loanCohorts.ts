@@ -339,7 +339,7 @@ const normaliseStage = (stage: LoanStage | undefined): LoanStage => {
   return 'stage1';
 };
 
-const getMaxTermMonths = (config: SimulationConfig, productType: ProductType): number => {
+export const getMaxTermMonths = (config: SimulationConfig, productType: ProductType): number => {
   const params = config.productParameters[productType];
   const maxFromConfig = params?.loan?.maxTermMonths ?? MAX_TERM_MONTHS_CAP;
   return Math.min(MAX_TERM_MONTHS_CAP, maxFromConfig);
@@ -493,7 +493,7 @@ export const applyExtraPrepayment = (args: {
   return actual;
 };
 
-const monthlyPayment = (outstandingPrincipal: number, annualRate: number, remainingMonths: number): number => {
+export const monthlyPayment = (outstandingPrincipal: number, annualRate: number, remainingMonths: number): number => {
   if (remainingMonths <= 0) return outstandingPrincipal;
   const r = annualRate / MONTHS_IN_YEAR;
   if (Math.abs(r) < 1e-12) return outstandingPrincipal / remainingMonths;

@@ -1,3 +1,5 @@
+import { boeHaircut, requiredBoePledge } from './boeCollateral';
+import { distributionLimit } from './distributionLimit';
 import { simulationMath } from './portableMath';
 import { recogniseSecurityImpairment } from './securityImpairment';
 import { hedgeFairValue, syncHedgeBalances, revalueHedges } from './hedgeValuation';
@@ -251,7 +253,7 @@ const actionHandlers: ActionHandlerMap = {
     try {
       const result = applyLoanModification(ctx.state, action.productType, action.cohortId,
         action.newCouponAnnual, action.newRemainingMonths,
-        action.feeReceived ?? 0, action.modificationCostPaid ?? 0);
+        action.feeReceived ?? 0, action.modificationCostPaid ?? 0, ctx.config);
       ctx.events.push(createEvent('info',
         `IFRS 9 modified cohort ${action.cohortId}: gain/loss ${result.modificationGainLoss.toFixed(2)}`));
     } catch (error) {
@@ -809,6 +811,52 @@ const settleCapitalMarketsBookbuild = (
   ));
 };
 
+// Earlier saves only tracked the aggregate pledge, which may already have
+// shrunk with gilt redemptions. Restore cover before players can sell or draw.
+const restoreBoePledges = (state: BankState, config: SimulationConfig) => {
+  const loans = state.fundingLadders[LiabilityProductType.BankOfEnglandFunding];
+  if (!loans?.some(loan => loan.pledgedGilts === undefined)) return;
+  const gilts = findItem(state.financial.balanceSheet, AssetProductType.Gilts);
+  if (!gilts) return;
+  // Keep a larger recorded aggregate if an earlier haircut was stricter.
+  const recorded = gilts.encumbrance.encumberedAmount;
+  const debt = sumFundingNotional(loans);
+  const coverRatio = Math.max(1 / (1 - boeHaircut(state, config)), debt > 0 ? recorded / debt : 0);
+  for (const loan of loans) loan.pledgedGilts ??= loan.notional * coverRatio;
+  gilts.encumbrance.encumberedAmount = requiredBoePledge(state, config);
+};
+
+// Only unrelated encumbrances run off with the gilt book. Reallocate the
+// surviving drawings to replacement gilts after redemption. If there are too
+// few gilts, repay the uncovered fraction of each drawing with cash.
+const settleBoeCollateral = (state: BankState, events: SimulationEvent[]) => {
+  const product = LiabilityProductType.BankOfEnglandFunding;
+  const loans = state.fundingLadders[product];
+  const gilts = findItem(state.financial.balanceSheet, AssetProductType.Gilts);
+  const line = findItem(state.financial.balanceSheet, product);
+  if (!loans?.length || !gilts || !line) return;
+  const required = loans.reduce((sum, loan) => sum + loan.pledgedGilts!, 0);
+  const free = Math.max(0, gilts.balance - gilts.encumbrance.encumberedAmount);
+  if (required > free + 1e-6) {
+    const total = sumFundingNotional(loans);
+    const paid = applyCashOutflowOrFail(state, total * (1 - free / required), events);
+    const remaining = 1 - paid / total;
+    for (const loan of loans) {
+      loan.notional *= remaining;
+      loan.pledgedGilts! *= remaining;
+    }
+    events.push(createEvent('warning', `BoE collateral shortfall: repaid £${(paid / 1e6).toFixed(2)}m of secured funding.`, ['funding', 'liquidity']));
+  }
+  const surviving = loans.filter(loan => loan.notional > 0);
+  state.fundingLadders[product] = surviving;
+  line.balance = sumFundingNotional(surviving);
+  line.interestRate = weightedFundingRateFromBuckets(surviving, 0);
+  for (const loan of surviving) {
+    gilts.encumbrance.encumberedAmount += Math.min(loan.pledgedGilts!, Math.max(0, gilts.balance - gilts.encumbrance.encumberedAmount));
+    gilts.encumbrance.remainingMonths = Math.max(gilts.encumbrance.remainingMonths ?? 0, loan.monthsToMaturity);
+  }
+};
+
 const applyBoeFunding = (state: BankState, config: SimulationConfig, facility: 'STR'|'ILTR', amount: number, events: SimulationEvent[]): void => {
   const requested = Math.max(0, amount);
   if (!requested) return;
@@ -817,7 +865,7 @@ const applyBoeFunding = (state: BankState, config: SimulationConfig, facility: '
   if (!cash || !gilts) return;
 
   const policy = config.behaviour.boeFunding;
-  const haircut = clamp(Math.max(policy?.levelAHaircut ?? 0.03, state.market.giltRepoHaircut), 0, 0.25);
+  const haircut = boeHaircut(state, config);
   const unencumbered = Math.max(0, gilts.balance - (gilts.encumbrance?.encumberedAmount ?? 0));
   const collateralCapacity = unencumbered * (1 - haircut);
   const leverageCapacity = debtFundingHeadroom(state, config);
@@ -854,6 +902,7 @@ const applyBoeFunding = (state: BankState, config: SimulationConfig, facility: '
     tenorMonths: tenor,
     monthsToMaturity: tenor,
     notional: executable,
+    pledgedGilts: executable / (1 - haircut),
     rate,
   });
   line.balance += executable;
@@ -900,14 +949,14 @@ const stepContractualRetailFunding = (state: BankState, config: SimulationConfig
     if (PRODUCTS[productType].regulatory.capital === 'tier2OwnFunds') {
       state.financial.capital.tier2 = Math.max(0, (state.financial.capital.tier2 ?? 0) - paid);
     }
-    if (productType === LiabilityProductType.BankOfEnglandFunding) {
-      const gilts = findItem(state.financial.balanceSheet, AssetProductType.Gilts);
-      if (gilts?.encumbrance && before > 0) {
-        const releasedCollateral = (gilts.encumbrance.encumberedAmount ?? 0) * Math.min(1, paid / before);
-        gilts.encumbrance.encumberedAmount = Math.max(
-          0,
-          (gilts.encumbrance.encumberedAmount ?? 0) - releasedCollateral
-        );
+    if (productType === LiabilityProductType.BankOfEnglandFunding && paid < matured) {
+      // A failed bank still owes unpaid principal and cannot release its pledge.
+      const unpaid = 1 - paid / matured;
+      for (const bucket of buckets) {
+        if (bucket.monthsToMaturity <= dtMonths) keep.push({
+          ...bucket, monthsToMaturity: 0, notional: bucket.notional * unpaid,
+          pledgedGilts: bucket.pledgedGilts! * unpaid,
+        });
       }
     }
     events.push(createEvent('info', `${PRODUCTS[productType]?.label ?? productType} matured ${paid.toFixed(2)}`, ['funding']));
@@ -2401,21 +2450,11 @@ export const applyCapitalPolicyDistributions = (
   state.behaviour.capitalPolicy = { ...policy };
 
   const metrics = state.risk.riskMetrics;
-  const cash = findItem(state.financial.balanceSheet, AssetProductType.CashReserves);
-  const availableCash = Math.max(0, cash?.balance ?? 0);
+  const { capacity, decision } = distributionLimit(state, config, metrics);
   const requestedDividendRatio = clamp(policy.dividendPayoutRatio, 0, 1);
-  const effectiveDividendRatio = Math.min(requestedDividendRatio, metrics.maxPayoutRatio);
   const positiveIncome = Math.max(0, state.financial.incomeStatement.netIncome);
-  const requestedDividend = positiveIncome * effectiveDividendRatio;
-
-  const rwa = Math.max(0, metrics.rwa);
-  const minimumCET1 = config.riskLimits.minCet1Ratio * rwa;
-  const internalTargetCapital = Math.max(minimumCET1, Math.max(0, metrics.internalCet1TargetRatio) * rwa);
-  const regulatoryCet1 = state.financial.capital.cet1 + state.financial.capital.accumulatedOCI * clamp(config.behaviour.securitiesAccounting?.fvociCet1InclusionRate ?? 1, 0, 1);
-  let distributableCapital = state.status.hasFailed ? 0 : Math.max(0, Math.min(regulatoryCet1 - internalTargetCapital, regulatoryCet1 + state.financial.capital.at1 - config.riskLimits.minLeverageRatio * metrics.leverageExposure));
-
-  const dividendsPaid = Math.min(requestedDividend, distributableCapital, availableCash);
-  distributableCapital = Math.max(0, distributableCapital - dividendsPaid);
+  const dividendsPaid = Math.min(positiveIncome * requestedDividendRatio, capacity);
+  const effectiveDividendRatio = positiveIncome > 0 ? dividendsPaid / positiveIncome : 0;
 
   const at1CouponDue = Math.max(
     0,
@@ -2429,7 +2468,7 @@ export const applyCapitalPolicyDistributions = (
     !metrics.mdaTriggered && (policy.at1CouponMode === 'pay' || (policy.at1CouponMode === 'auto' && autoAllowsAt1));
 
   const at1CouponsPaid = payAt1
-    ? Math.min(at1CouponDue, Math.max(0, availableCash - dividendsPaid), distributableCapital)
+    ? Math.min(at1CouponDue, capacity - dividendsPaid)
     : 0;
 
   if (at1CouponDue > 0) {
@@ -2463,22 +2502,15 @@ export const applyCapitalPolicyDistributions = (
   state.financial.incomeStatement.dividendsPaid = dividendsPaid;
   state.financial.incomeStatement.at1CouponExpense = at1CouponsPaid;
 
-  if (effectiveDividendRatio + 1e-9 < requestedDividendRatio) {
-    events.push(
-      createEvent(
-        'warning',
-        `Dividend payout clipped by capital buffers: requested ${(requestedDividendRatio * 100).toFixed(0)}%, allowed ${(effectiveDividendRatio * 100).toFixed(0)}%`
-      )
-    );
-  }
-  if (metrics.payoutBlockedByInternalTarget && requestedDividendRatio > 0) {
-    events.push(
-      createEvent(
-        'warning',
-        `Distribution blocked by internal target: CET1 ${(metrics.cet1Ratio * 100).toFixed(2)}% vs internal target ${(metrics.internalCet1TargetRatio * 100).toFixed(2)}%`,
-        ['capital']
-      )
-    );
+  if (positiveIncome > 0 && effectiveDividendRatio + 1e-9 < requestedDividendRatio) {
+    const reason = decision.payoutBlockedByInternalTarget
+      ? 'Internal capital target active: dividend payout limited by the internal target for CET1.'
+      : `Dividend payout limited by ${decision.payoutConstraint}.`;
+    events.push(createEvent(
+      'warning',
+      `${reason} Requested ${(requestedDividendRatio * 100).toFixed(2)}%, paid ${(effectiveDividendRatio * 100).toFixed(2)}% (£${dividendsPaid.toFixed(2)}).`,
+      ['capital']
+    ));
   }
   if (policy.at1CouponMode === 'auto' && !autoAllowsAt1 && at1CouponDue > 0) {
     events.push(
@@ -2804,6 +2836,7 @@ export const createSimulationEngine = (): SimulationEngine => {
     syncFloatingTreasuryAssetRates(state);
     syncLoanBalancesFromCohorts(state);
     ensureFundingLadders(state, activeConfig);
+    restoreBoePledges(state, activeConfig);
     // Earlier saves may already have paid run withdrawals with the original
     // contracts still outstanding. Only correct future payments on resume.
     const term = findItem(state.financial.balanceSheet, LiabilityProductType.RetailTermDeposits);
@@ -2951,6 +2984,7 @@ export const createSimulationEngine = (): SimulationEngine => {
     // Funding drawn or outstanding during this step remains on balance sheet for the month's
     // business activity and P&L accrual. Contractual principal maturities and wholesale rollover
     // are settled at month-end, after interest for the maturity month has been recognised.
+    const openingPledges = requiredBoePledge(state, activeConfig);
     stepContractualRetailFunding(state, activeConfig, dtMonths, events);
     const fundingLifecycle = featureFlags.fundingLadder
       ? stepFundingLadders(state, activeConfig, dtMonths, shockEffects, events)
@@ -2963,7 +2997,16 @@ export const createSimulationEngine = (): SimulationEngine => {
         };
 
     // Contractual asset maturity is part of the month-end close, before final metrics/statements.
+    if (openingPledges > 0) {
+      const gilts = findItem(state.financial.balanceSheet, AssetProductType.Gilts);
+      if (gilts) {
+        const other = gilts.encumbrance.encumberedAmount - openingPledges;
+        if (other > 1e-6) gilts.encumbrance.encumberedAmount = other;
+        else gilts.encumbrance = { encumberedAmount: 0 };
+      }
+    }
     settleAssetMaturities(events);
+    settleBoeCollateral(state, events);
 
     const supervisoryCloseMetrics = calculateRiskMetrics({
       state,
@@ -2971,10 +3014,11 @@ export const createSimulationEngine = (): SimulationEngine => {
     });
     advanceSupervisoryAssessmentsAtClose(state, activeConfig, supervisoryCloseMetrics);
     computeMetrics(state, activeConfig, events, true, false);
+    const payoutMetrics = featureFlags.capitalPolicy ? state.risk.riskMetrics : undefined;
     if (featureFlags.capitalPolicy) {
       applyCapitalPolicyDistributions(state, activeConfig, dtYears, events);
     }
-    computeMetrics(state, activeConfig, events, false, true);
+    computeMetrics(state, activeConfig, events, false, true, payoutMetrics);
     const shareValuation = updateSharePrice(state, activeConfig, dtMonths);
     const statements = buildStatements(inputState, state, activeConfig, cashStart, capitalClose, losses);
     const lcr30d = calculateCor011(state, activeConfig);

@@ -57,11 +57,9 @@ const TopMetricsPanel = ({
   const nsfrHardDistance = riskMetrics.nsfr - config.riskLimits.minNsfr;
   const confidenceStateLabel =
     riskMetrics.fundingConfidenceState.charAt(0).toUpperCase() + riskMetrics.fundingConfidenceState.slice(1);
-  const payoutHelper = riskMetrics.payoutBlockedByInternalTarget
-    ? 'Internal capital target binding: distributions clipped before hard MDA breach.'
-    : riskMetrics.mdaTriggered
-      ? 'MDA active: payout constrained.'
-      : 'No MDA constraint currently binding.';
+  const payoutHelper = riskMetrics.payoutConstraint
+    ? `Payout limited by ${riskMetrics.payoutConstraint}.`
+    : riskMetrics.maxPayoutRatio < 1 ? 'Distributions restricted.' : 'No payout limit at this close.';
 
   return (
     <div className="metric-groups">

@@ -17,10 +17,12 @@ function RequirementComposition({
   bars,
   displayBars,
   payoutCap,
+  payoutConstraint,
 }: {
   bars: RequirementBar[];
   displayBars: ReturnType<typeof capitalDashboardData>['display']['requirementComposition'];
   payoutCap: string;
+  payoutConstraint?: string;
 }) {
   const [unit, setUnit] = useState<'ratio' | 'amount'>('ratio');
   const scale = Math.max(...bars.map((bar) => bar.requirement), 0.01);
@@ -70,7 +72,7 @@ function RequirementComposition({
       })}
     </div>
 
-    <p className="capital-payout"><strong>Bank policy payout cap: {payoutCap}</strong><br />Maximum share of positive profit available for distributions under bank policy. This is not the PRA maximum distributable amount calculation.</p>
+    <p className="capital-payout"><strong>Bank policy payout cap: {payoutCap}</strong><br />Maximum share of positive profit available for dividends at this close. {payoutConstraint && `Limited by ${payoutConstraint}.`}</p>
   </section>;
 }
 
@@ -173,7 +175,7 @@ export default function CapitalDashboard({ state, config }: { state: BankState; 
         </div>
       </section>
 
-      <RequirementComposition bars={d.requirementBars} displayBars={d.display.requirementComposition} payoutCap={d.display.payoutCap} />
+      <RequirementComposition bars={d.requirementBars} displayBars={d.display.requirementComposition} payoutCap={d.display.payoutCap} payoutConstraint={state.risk.riskMetrics.payoutConstraint} />
     </div>
 
     <CapitalBuffersPanel state={state} config={config} />

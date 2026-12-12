@@ -35,7 +35,7 @@ describe('shared player controls', () => {
     };
     const parsed = parseActionFormInputs(form);
     expect(parsed.hasErrors).toBe(true);
-    expect(parsed.errors.mortgageUnderwritingTightness).toContain('100%');
+    expect(parsed.errors.mortgageUnderwritingTightness).toContain('0 to 1');
     expect(parsed.errors.giltTradeAmount).toContain('Enter an amount for the selected gilt transaction');
 
     const exposedActions = new Set(PLAYER_CONTROL_REGISTRY.flatMap((control) => control.engineActions));
@@ -44,6 +44,19 @@ describe('shared player controls', () => {
     expect(exposedActions.has('setBorrowerPayment')).toBe(false);
     expect(PLAYER_CONTROL_REGISTRY.some((control) => control.formFields.includes('at1CouponMode'))).toBe(false);
     expect(PLAYER_CONTROL_REGISTRY.some((control) => control.formFields.includes('hedgeFixedRate'))).toBe(false);
+  });
+
+  it('does not convert an out-of-range selectivity into a loose lending policy', () => {
+    const form = createActionFormState(initialState, baseConfig);
+    for (const raw of ['1.05', '5%', '-0.01', '']) {
+      const parsed = parseActionFormInputs({ ...form, corporateUnderwritingTightness: raw });
+      expect(parsed.errors.corporateUnderwritingTightness).toBeDefined();
+      expect(parsed.values.corporateUnderwritingTightness).toBeUndefined();
+    }
+    const valid = parseActionFormInputs({ ...form, corporateUnderwritingTightness: '1',
+      consumerUnderwritingTightness: '.123', mortgageUnderwritingTightness: '0' });
+    expect(valid.values).toMatchObject({ corporateUnderwritingTightness: 1,
+      consumerUnderwritingTightness: .123, mortgageUnderwritingTightness: 0 });
   });
 
   it('enforces capital-market ticket choices for the originating management area', () => {

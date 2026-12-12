@@ -36,3 +36,14 @@ export const creditStageDiagnostics = (state: BankState) => {
     stage2CureProbationGross,
   };
 };
+
+/** Risk and funding markets measure the same gross book, including workouts. */
+export const creditStageShares = (state: BankState) => {
+  const { stageGross: { stage1, stage2, stage3 } } = creditStageDiagnostics(state);
+  const total = stage1 + stage2 + stage3;
+  return {
+    stage2Share: total > 0 ? stage2 / total : 0,
+    stage3Share: total > 0 ? stage3 / total : 0,
+    stage3Gross: stage3,
+  };
+};

@@ -263,7 +263,13 @@ export const calculateFundingMarket = (model: FundingMarketModel): FundingMarket
 
   const maxTenorMonths = maximumAvailableTenor(model, baseCapacityMultiplier);
   const requestedTenorMonths = model.requestedTenorMonths ?? model.instrument.defaultTenorMonths;
-  const tenorAvailable = requestedTenorMonths === undefined || maxTenorMonths === undefined || requestedTenorMonths <= maxTenorMonths;
+  // Perpetual instruments have no tenor constraint. For dated debt a
+  // missing maximum means no permitted issue reaches viable size.
+  const permitted = model.instrument.permittedTenorMonths;
+  const tenorAvailable = !permitted?.length || (
+    maxTenorMonths !== undefined && requestedTenorMonths !== undefined &&
+    permitted.includes(requestedTenorMonths) && requestedTenorMonths <= maxTenorMonths
+  );
   const extraTenorYears = requestedTenorMonths !== undefined && model.instrument.defaultTenorMonths !== undefined
     ? Math.max(0, requestedTenorMonths - model.instrument.defaultTenorMonths) / 12
     : 0;

@@ -165,7 +165,6 @@ const riskLimits = {
     internalTargetStressSensitivity: 0.006,
     internalTargetConfidenceSensitivity: 0.004,
     internalTargetMaxBuffer: 0.03,
-    payoutRestrictionSlope: 0.04,
     at1InternalTargetHeadroom: 0.005,
   },
   // Concentration is retained as a reported/stress metric, but there is no hard limit for now.

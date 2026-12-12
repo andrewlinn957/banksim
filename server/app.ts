@@ -9,7 +9,6 @@ import { dirname, resolve } from 'node:path';
 import type { Static } from 'typebox';
 import { Compile } from 'typebox/compile';
 import { Value } from 'typebox/value';
-import { baseConfig } from '../src/config/baseConfig';
 import { scenarios, type Scenario } from '../src/config/scenarios';
 import { createDefaultThreeYearPlan } from '../src/config/threeYearPlan';
 import { cloneBankState } from '../src/engine/clone';
@@ -158,7 +157,7 @@ const controlValues = (session: PlayerSessionState) => {
 };
 
 const controlDefinitions = (session: PlayerSessionState, maxAdvanceMonths: number, maxPageSize: number) => {
-  const limits = buildTreasuryTransactionLimits(session.bankState, baseConfig, session.actionForm);
+  const limits = buildTreasuryTransactionLimits(session.bankState, session.config, session.actionForm, session.queuedTransactions);
   const floors = riskAppetiteFloorsFor(session.bankState, session.config);
   const currentRiskTargets = session.pendingRiskAppetite ?? session.bankState.behaviour.riskAppetite;
   return {
@@ -204,7 +203,7 @@ const controlDefinitions = (session: PlayerSessionState, maxAdvanceMonths: numbe
       unencumberedGiltsGbp: limits.unencumberedGilts,
       maxGiltSaleGbp: limits.maxGiltSaleAmount,
       maxBoeFundingGbp: limits.maxBoeFundingAmount,
-      calculationConfig: 'baseConfig, matching the current GUI Treasury ticket calculation',
+      calculationConfig: 'Session configuration and queued transactions, matching the GUI Treasury ticket',
     },
     time: {
       safetyPause: session.safetyPause,

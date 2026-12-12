@@ -35,6 +35,8 @@ export type LoanPipelineMap = Partial<Record<ProductType, LoanPipelineState>>;
 export type LoanWorkoutPipelineMap = Partial<Record<ProductType, LoanWorkoutBucket[]>>;
 
 export interface ContractualMaturityBucket {
+  /** Gilt market value required at this BoE drawing's contractual haircut. */
+  pledgedGilts?: number;
   tenorMonths: number;
   monthsToMaturity: number;
   notional: number;

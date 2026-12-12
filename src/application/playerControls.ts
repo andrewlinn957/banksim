@@ -266,18 +266,14 @@ export const parseActionFormInputs = (state: ActionFormState, context: PlayerVal
   });
 
   underwritingFields.forEach((field) => {
-    const parsed = parseRateInput(state[field]);
-    if (parsed.error) {
-      errors[field] = parsed.error;
+    // Selectivity is a ratio. Rate parsing treats values above one as percentages.
+    const raw = state[field].trim();
+    const ratio = Number(raw);
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw) || !Number.isFinite(ratio) || ratio > 1) {
+      errors[field] = 'Enter selectivity as a number from 0 to 1';
       return;
     }
-    if (parsed.value !== undefined) {
-      if (parsed.value < 0 || parsed.value > 1) {
-        errors[field] = 'Underwriting tightness must be between 0 and 1';
-        return;
-      }
-      values[field] = parsed.value;
-    }
+    values[field] = ratio;
   });
 
   moneyFields.forEach((field) => {

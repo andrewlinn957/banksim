@@ -238,7 +238,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     driverSummary: [
       'Fixed-term savings are the main contractual retail funding tool in this version of the game.',
       'Long-term debt gives another source of stable funding when retail funding is not enough.',
-      'The game reports funding that matures within 3 months and 12 months.',
+      'The game reports funding that matures within 3 months and 12 months. In Wholesale Funding Reliance, liquidity going into month six determines the refinancing terms on £2.4bn.',
       'Weak funding confidence can reduce investor demand or raise the clearing spread. An issue can execute fully, partially or fail; see the capital market execution topic.',
     ],
     relatedMetrics: [metric('Funding <=3m'), metric('Funding <=12m'), metric('NSFR'), metric('Funding confidence')],
@@ -254,8 +254,8 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
       'The drawing increases reserves but encumbers collateral. It can solve a short-term cash need without creating new equity.',
     driverSummary: [
       'STR is short-term secured funding.',
-      'ILTR stays outstanding for six months in the game.',
-      'A haircut limits the amount that you can borrow against gilts.',
+      'ILTR runs for six months. If pledged gilts mature, the bank substitutes other gilts or pays down the uncovered borrowing.',
+      'Queued sales and drawings reserve gilts. The bank applies a haircut to the collateral left for borrowing.',
       'Choose STR or ILTR, enter the amount within the displayed drawing limit and queue the transaction. The game releases collateral as the borrowing matures.',
     ],
     formula: 'Maximum secured drawing is limited by eligible collateral after the haircut',
@@ -313,7 +313,7 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
       'A lower payout builds CET1 faster. A higher payout returns more cash to shareholders but leaves less capital for growth and losses.',
     driverSummary: [
       'Paid dividends reduce cash and CET1.',
-      'The game can reduce or stop distributions when capital headroom is too low.',
+      'The dividend cap reflects available cash and the surplus over CET1 and leverage floors. Distributions stop inside the combined buffer.',
       'AT1 coupons run automatically in the current game.',
       'Your internal CET1 target can restrict payout before the regulatory minimum is breached.',
     ],
