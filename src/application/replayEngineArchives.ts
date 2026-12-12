@@ -8,4 +8,8 @@ export const REPLAY_ENGINE_ARCHIVES: Readonly<Record<string, { commit: string; f
     commit: '2a525cd00345434110b876ac3ae05af64bd404dc',
     file: 'banksim-contracts-v2.js',
   },
+  'banksim-funding-v3': {
+    commit: '85505a40f8a5e550bae7685dbff343729a46cdef',
+    file: 'banksim-funding-v3.js',
+  },
 };
