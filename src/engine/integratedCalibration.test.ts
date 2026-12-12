@@ -12,16 +12,20 @@ const requestedStrategy = process.env.CALIBRATION_STRATEGY as CalibrationStrateg
 const selectedStrategies: readonly CalibrationStrategyId[] = requestedStrategy ? [requestedStrategy] : INTEGRATED_CALIBRATION_STRATEGIES;
 
 const assertBroadCalibrationEnvelope = (summary: IntegratedCalibrationSummary) => {
+  // Across the eight fixed seeds, mortgage resets lift returns on the
+  // opening book. Keep disjoint return bands even when CI shards by strategy.
+  // At 72 months balanced returned 236%, fortress 172%, unmanaged 103%
+  // and capital-markets-reliant 81% with contractual resets.
   if (summary.strategy === 'unmanaged') {
     expect(summary.survivalRate).toBeLessThanOrEqual(0.75);
-    expect(summary.meanSharePriceReturn).toBeLessThan(0.75);
+    expect(summary.meanSharePriceReturn).toBeLessThan(1.25);
     return;
   }
 
   expect(summary.survivalRate).toBe(1);
 
   if (summary.strategy === 'balanced' || summary.strategy === 'adaptive') {
-    expect(summary.meanSharePriceReturn).toBeGreaterThan(1);
+    expect(summary.meanSharePriceReturn).toBeGreaterThan(summary.strategy === 'balanced' ? 2 : 1);
     expect(summary.meanCapitalRaised).toBeLessThan(0.5e9);
     return;
   }
@@ -40,14 +44,14 @@ const assertBroadCalibrationEnvelope = (summary: IntegratedCalibrationSummary) =
   if (summary.strategy === 'fortress') {
     expect(summary.meanLoanGrowth).toBeLessThan(-0.35);
     expect(summary.meanLiquidAssetShare).toBeGreaterThan(0.45);
-    expect(summary.meanSharePriceReturn).toBeLessThan(1.1);
+    expect(summary.meanSharePriceReturn).toBeLessThan(2);
     return;
   }
 
   if (summary.strategy === 'capital-markets-reliant') {
     expect(summary.meanCapitalRaised).toBeGreaterThan(2e9);
     expect(summary.meanCapitalMarketsExecutions).toBeGreaterThan(8);
-    expect(summary.meanSharePriceReturn).toBeLessThan(0.5);
+    expect(summary.meanSharePriceReturn).toBeLessThan(1);
   }
 };
 

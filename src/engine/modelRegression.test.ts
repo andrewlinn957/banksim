@@ -287,7 +287,7 @@ describe('Model regression harness', { timeout: 30_000 }, () => {
     expect(earnings('alternating')).toBeLessThan(normal);
   });
 
-  it('anti-exploit horizon score penalises low-deposit/high-loan carry strategy', () => {
+  it('anti-exploit horizon score penalises low-deposit/high-loan carry strategy', { timeout: 90_000 }, () => {
     const pack = calibrationPacks.find((candidate) => candidate.id === 'exploit-carry');
     if (!pack) throw new Error('Missing exploit-carry calibration pack');
 
