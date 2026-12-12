@@ -30,7 +30,15 @@ export const parseToolDefinitionOverrides = (value: unknown): ToolDefinitionOver
     if (item.parameters !== undefined) {
       if (!item.parameters || typeof item.parameters !== 'object' || Array.isArray(item.parameters)) throw new Error(`Tool-definition override ${name}.parameters must be a JSON schema object`);
       if (JSON.stringify(item.parameters).length > 100_000) throw new Error(`Tool-definition override ${name}.parameters exceeds 100 KB`);
-      override.parameters = item.parameters as JsonObject;
+      const parameters = item.parameters as JsonObject;
+      if (parameters.type !== 'object') throw new Error(`Tool-definition override ${name}.parameters must describe an object`);
+      if (parameters.properties !== undefined && (!parameters.properties || typeof parameters.properties !== 'object' || Array.isArray(parameters.properties))) {
+        throw new Error(`Tool-definition override ${name}.parameters.properties must be an object`);
+      }
+      if (parameters.required !== undefined && (!Array.isArray(parameters.required) || parameters.required.some((key) => typeof key !== 'string'))) {
+        throw new Error(`Tool-definition override ${name}.parameters.required must be an array of strings`);
+      }
+      override.parameters = parameters;
     }
     result[name] = override;
   }

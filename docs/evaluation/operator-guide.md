@@ -2,9 +2,11 @@
 
 This guide runs the one VPS evaluation service and the owner-side audit collection tools. It does not perform a production deployment. The service supports the public catalogue plus optional server-only private scenarios and one server process owning one SQLite database.
 
+For a local installation with both services, use the [Eval Studio quickstart](quickstart.md).
+
 ## Fresh installation
 
-Use a reviewed immutable commit from the feature branch. The container build and runtime are pinned to Node `24.22.1-bookworm-slim`; npm dependencies come from the repository lockfile. Install Docker Engine and the Compose plugin on the VPS using the VPS owner's approved package source.
+Use a reviewed immutable commit. The container build and runtime are pinned to Node `24.22.1-bookworm-slim`; npm dependencies come from the repository lockfile. Install Docker Engine and the Compose plugin on the VPS using the VPS owner's approved package source.
 
 From the repository root:
 
@@ -88,7 +90,7 @@ BANKSIM_ADMIN_TOKEN='owner-admin-token' npm run audit:collect -- \
 npm run audit:verify -- ./joined/RUN_ID.json
 ```
 
-Use `-` instead of the client directory when it is unavailable. The collector then marks `missing-client-transcript`; it does not invent model events. A malformed final JSONL line is preserved and marks the client trace partial. The joined bundle includes the server's full private sessions/checkpoints, commands, player response audit, client transcript, local client state and summary, and familiar player export. Store it as owner-only data. A player token cannot fetch it.
+Use `-` instead of the client directory when it is unavailable. The collector then marks `missing-client-transcript`; it does not invent model events. A malformed JSONL line fails integrity verification. Use a .json.gz output path for compressed storage. The collector requests full opening and final sessions, monthly state hashes, commands and server audit records. It joins them with the client transcript, state, summary and player export. Full monthly snapshots remain in SQLite. Store it as owner-only data. A player token cannot fetch it.
 
 `audit:verify` checks the recorded bundle hashes and replays the saved accepted actions without invoking a model. It reports the first divergent month with expected/actual hashes. A mismatch means the bundle should not be treated as a successful replay. Hashes detect accidental changes and link the records; they are not a digital signature against an administrator who can rewrite both data and hashes. Client-supplied model identity, transcript and usage remain harness provenance.
 

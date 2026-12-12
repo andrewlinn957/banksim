@@ -45,6 +45,16 @@ describe('recorded replay verification', () => {
     });
   });
 
+  it('rejects an orphaned opening checkpoint and malformed extra closes', () => {
+    const fixture = makeReplayFixture();
+    expect(verifyRecordedReplay({
+      ...fixture, finalState: fixture.openingState, timeline: [], serverAudit: [], checkpoints: fixture.checkpoints.slice(0, 1),
+    }).replayed).toBe(false);
+    expect(verifyRecordedReplay({
+      ...fixture, serverAudit: [...fixture.serverAudit, { sequence: 3, kind: 'month_closed', payload: null }],
+    }).replayed).toBe(false);
+  });
+
   it('reports the first changed shock before replaying a divergent month', () => {
     const fixture = makeReplayFixture();
     const corrupted = { ...fixture, serverAudit: structuredClone(fixture.serverAudit) };

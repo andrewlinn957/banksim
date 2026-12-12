@@ -45,3 +45,9 @@ const close = async () => {
 
 process.once('SIGINT', () => { void close().then(() => process.exit(0)); });
 process.once('SIGTERM', () => { void close().then(() => process.exit(0)); });
+
+// The local Studio launcher owns this child. Exit even if the launcher is killed.
+if (process.send) {
+  process.once('disconnect', () => { void close(); });
+  process.send({ ready: true });
+}

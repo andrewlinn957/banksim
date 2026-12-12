@@ -71,6 +71,9 @@ export interface StudioManifest {
   format: 'banksim-eval-studio';
   version: 1;
   evalId: string;
+  runtime?: StudioRuntimeInfo;
+  runManifestHash?: string;
+  definitionHash?: string;
   createdAt: string;
   updatedAt: string;
   status: 'draft' | 'running' | 'completed' | 'partial' | 'failed';

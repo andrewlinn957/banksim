@@ -29,7 +29,7 @@ const exitStatus = (reason: string | null): number => {
   return reason ? 2 : 0;
 };
 
-const printSummary = (state: ReturnType<EvaluationRunner['getState']>): void => {
+const printSummary = (state: ReturnType<EvaluationRunner['getState']>, outputDirectory: string): void => {
   process.stdout.write(`${JSON.stringify({
     runId: state.runId,
     terminalReason: state.terminalReason,
@@ -40,7 +40,7 @@ const printSummary = (state: ReturnType<EvaluationRunner['getState']>): void => 
     toolCalls: state.toolCalls,
     transcriptGaps: state.transcriptGaps.length,
     scenarioScore: state.scenarioEvaluation ? state.scenarioEvaluation.score ?? null : null,
-    outputDirectory: state.config.outputDirectory,
+    outputDirectory,
   }, null, 2)}\n`);
 };
 
@@ -52,13 +52,16 @@ const readLocalState = (configPath: string) => {
     ? config.outputDirectory
     : resolve(dirname(absolutePath), config.outputDirectory);
   const files = openRunFiles(outputPath, config.runId, true);
-  return { files, state: readRunState(files) };
+  const state = readRunState(files);
+  if (state.runId !== config.runId) throw new Error('Saved client state belongs to a different run ID.');
+  return { files, state };
 };
 
+let interrupted = false;
 const execute = async (command: string, configPath: string): Promise<number> => {
   if (command === 'inspect') {
-    const { state } = readLocalState(configPath);
-    printSummary(state);
+    const { files, state } = readLocalState(configPath);
+    printSummary(state, files.directory);
     return exitStatus(state.terminalReason);
   }
 
@@ -84,7 +87,7 @@ const execute = async (command: string, configPath: string): Promise<number> => 
   const runner = command === 'resume'
     ? await EvaluationRunner.resume(loaded, provider)
     : await EvaluationRunner.start(loaded, provider);
-  const onInterrupt = () => runner.requestStop();
+  const onInterrupt = () => { interrupted = true; runner.requestStop(); };
   process.on('SIGINT', onInterrupt);
   try {
     const state = await runner.run();
@@ -98,7 +101,7 @@ const execute = async (command: string, configPath: string): Promise<number> => 
     } catch (error) {
       process.stderr.write(`Scenario evaluation collection failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);
     }
-    printSummary(state);
+    printSummary(state, runner.files.directory);
     return exitStatus(state.terminalReason);
   } finally {
     process.off('SIGINT', onInterrupt);
@@ -144,6 +147,7 @@ const main = async (): Promise<void> => {
     }
     let failure = false;
     for (const path of configs) {
+      if (interrupted) break;
       process.stdout.write(`Starting configured run from ${path}\n`);
       try {
         if (await execute('run', path) !== 0) failure = true;
@@ -152,7 +156,7 @@ const main = async (): Promise<void> => {
         process.stderr.write(`${path}: ${error instanceof Error ? error.message : 'BankSim evaluation client failed'}\n`);
       }
     }
-    process.exitCode = failure ? 2 : 0;
+    process.exitCode = interrupted ? 130 : failure ? 2 : 0;
     return;
   }
   if (!['run', 'resume', 'inspect', 'collect'].includes(command) || !configPath || configPath.startsWith('-')) {

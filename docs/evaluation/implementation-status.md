@@ -1,6 +1,9 @@
 # BankSim evaluation implementation status
 
-Updated: 17 November 2026
+For current setup, follow the [Eval Studio quickstart](quickstart.md). The phase notes below describe the November release.
+
+## Historical review of 17 November 2026
+
 Phase G follow-up base revision: `0252a63870fb09864649d840ca21aebe3b96842b`
 Private scenario implementation saved on GitHub: `31f27da03cc4d7448fba546432dfa7768817962e`
 Branch: `feature/evaluation-functionality`

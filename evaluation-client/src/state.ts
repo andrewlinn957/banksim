@@ -144,7 +144,8 @@ export const saveRunState = (files: RunFiles, state: ClientRunState): void => {
     outcome: state.outcome ?? null,
     scenarioEvaluation: state.scenarioEvaluation ?? null,
   };
-  writeFileSync(join(files.directory, 'client-run.json'), `${JSON.stringify(summary, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(temporary, `${JSON.stringify(summary, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temporary, join(files.directory, 'client-run.json'));
 };
 
 export const appendTranscript = (files: RunFiles, type: string, payload: Record<string, unknown>): void => {
@@ -175,7 +176,7 @@ export const makeOutcome = (state: ClientRunState, reason: string): ClientOutcom
   toolCalls: state.toolCalls,
   transcriptGaps: state.transcriptGaps,
   startedAt: state.startedAt,
-  endedAt: new Date().toISOString(),
+  endedAt: state.endedAt ?? new Date().toISOString(),
 });
 
 export const savePlayerResponse = (files: RunFiles, state: ClientRunState, response: ProviderResponse): void => {

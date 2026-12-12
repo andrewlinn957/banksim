@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { StudioAdminApi } from './adminApi.js';
+import { checkProviderKey, StudioAdminApi } from './adminApi.js';
 import { parseStudioDefinition } from './definition.js';
 import { listStoredEvals, listStoredRuns, loadStoredEval, markStoredCandidateDeleted, saveNewEval, studioRoot } from './persistence.js';
 import { StudioOrchestrator } from './orchestrator.js';
@@ -28,7 +28,7 @@ const body = async (req: IncomingMessage): Promise<unknown> => {
 
 const safePart = (value: string): string => value.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80) || 'candidate';
 
-export const startStudio = async (args: { port?: number; dataDirectory?: string; adminTokenEnv?: string } = {}): Promise<void> => {
+export const startStudio = async (args: { port?: number; dataDirectory?: string; adminTokenEnv?: string; localServerUrl?: string } = {}): Promise<void> => {
   const root = studioRoot(args.dataDirectory);
   const adminTokenEnv = args.adminTokenEnv || process.env.BANKSIM_EVAL_ADMIN_TOKEN_ENV || 'BANKSIM_ADMIN_TOKEN';
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(adminTokenEnv)) throw new Error('Admin token setting must be an environment-variable name');
@@ -49,10 +49,12 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
   const app = createServer(async (req, res) => {
     const hostname = ((req.headers.host || '').split(':')[0] ?? '').replace(/^\[|\]$/g, '');
     if (hostname !== '127.0.0.1' && hostname !== 'localhost' && hostname !== '[::1]') return json(res, 403, { error: 'Studio accepts loopback hostnames only' });
-    const url = new URL(req.url || '/', `http://${host}:${port}`);
+    let url: URL;
+    try { url = new URL(req.url || '/', `http://${host}:${port}`); }
+    catch { return json(res, 400, { error: 'Invalid request URL' }); }
     if (req.method === 'GET' && url.pathname === '/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
-      return res.end(studioHtml(token, basePath));
+      return res.end(studioHtml(token, basePath, args.localServerUrl ?? process.env.BANKSIM_LOCAL_API_URL));
     }
     if (req.headers['x-banksim-studio-token'] !== token) return json(res, 401, { error: 'Local Studio session expired; reload the page' });
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method || '')) {
@@ -77,9 +79,10 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
         const base = new URL(input.baseUrl);
         const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname.toLowerCase());
         if (!['https:', 'http:'].includes(base.protocol) || (base.protocol !== 'https:' && !loopback) || base.username || base.password || base.search || base.hash) return json(res, 400, { error: 'Provider URL must use HTTPS except for loopback and contain no credentials or query parameters' });
+        checkProviderKey(input.apiKeyEnv, adminTokenEnv);
         const apiKey = process.env[input.apiKeyEnv];
         if (!apiKey) return json(res, 400, { error: `API-key environment variable ${input.apiKeyEnv} is not set on the Studio server` });
-        const path = base.pathname.replace(/\/+$/, '');
+        const path = base.pathname.replace(/\/+$/, '').replace(/\/(?:responses|chat\/completions)$/, '');
         base.pathname = path.endsWith('/models') ? path : `${path}/models`;
         base.search = '';
         let response: Response;
@@ -92,11 +95,14 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
         let payload: unknown;
         try { payload = await response.json(); } catch { return json(res, 502, { error: 'Provider model catalogue returned invalid JSON' }); }
         const items = payload && typeof payload === 'object' && Array.isArray((payload as { data?: unknown }).data) ? (payload as { data: unknown[] }).data : [];
-        const models = [...new Set(items.flatMap((item) => item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string' && /^gpt-/i.test((item as { id: string }).id) ? [(item as { id: string }).id] : []))].sort();
+        const models = [...new Set(items.flatMap((item) => item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string' && (item as { id: string }).id.trim() ? [(item as { id: string }).id] : []))].sort();
         return json(res, 200, { models });
       }
       if (req.method === 'POST' && url.pathname === '/api/evals') {
         const definition = parseStudioDefinition(await body(req));
+        for (const candidate of definition.candidates) {
+          if (candidate.apiKeyEnv) checkProviderKey(candidate.apiKeyEnv, adminTokenEnv);
+        }
         const stored = saveNewEval(root, definition);
         return json(res, 201, { id: stored.definition.id });
       }
@@ -106,6 +112,9 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
         const action = runMatch[2]!;
         if (action === 'stop') return orchestrator.stop(id) ? json(res, 202, { stopping: true }) : json(res, 409, { error: 'No candidate is currently at a safe stop point' });
         if (orchestrator.isRunning(id)) return json(res, 409, { error: 'This Eval is already running' });
+        const unfinished = loadStoredEval(root, id).manifest.candidates.filter((item) => item.status !== 'completed' && item.status !== 'deleted');
+        if (!unfinished.length) return json(res, 409, { error: 'No unfinished candidates remain' });
+        if (action === 'run' && unfinished.some((item) => item.runId)) return json(res, 409, { error: 'Choose Resume to continue an existing Eval' });
         void orchestrator.run(id, action === 'resume').catch((error: unknown) => {
           process.stderr.write(`Eval Studio run failed for ${id}: ${error instanceof Error ? error.message : 'unknown error'}\n`);
         });
@@ -120,7 +129,6 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
         if (!state?.runId || state.status === 'deleted') return json(res, 404, { error: 'BankSim database run not found for this candidate' });
         const runId = state.runId;
         await orchestrator.deleteCandidateRun(id!, candidateId!);
-        markStoredCandidateDeleted(root, id!, candidateId!);
         return json(res, 200, { deleted: true, runId });
       }
       const candidateArchiveMatch = url.pathname.match(/^\/api\/evals\/([A-Za-z0-9_-]{1,80})\/candidates\/([A-Za-z0-9_-]{1,80})\/archive$/);
@@ -163,7 +171,12 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
     app.listen(port, host, () => { app.off('error', reject); resolve(); });
   });
   process.stdout.write(`BankSim Eval Studio listening at http://${host}:${port}\nData directory: ${root}\nAdmin token variable: ${adminTokenEnv}\nPress Ctrl-C to stop.\n`);
-  const close = () => { orchestrator.stopAll(); void app.close(); };
+  const close = () => {
+    process.off('SIGINT', close);
+    process.off('SIGTERM', close);
+    orchestrator.stopAll();
+    app.close();
+  };
   process.once('SIGINT', close);
   process.once('SIGTERM', close);
 };

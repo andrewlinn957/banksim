@@ -44,19 +44,69 @@ const responseInput = (messages: ChatMessage[]): Array<Record<string, unknown>> 
   return items;
 });
 
-const readProviderError = async (response: Response): Promise<string> => {
-  let payload: Record<string, unknown> = {};
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value && typeof value === 'object' && !Array.isArray(value));
+
+const providerErrorDetail = (body: unknown, apiKey: string | undefined): string => {
+  if (!isRecord(body) || !isRecord(body.error)) return '';
+  const redact = (value: unknown): string => {
+    if (typeof value !== 'string') return '';
+    const text = apiKey ? value.replaceAll(apiKey, '[redacted]') : value;
+    return text.replace(/Bearer\s+\S+/gi, '[redacted]').replace(/sk-[A-Za-z0-9_-]{12,}/g, '[redacted]');
+  };
+  const code = redact(body.error.code).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 80);
+  const detail = redact(body.error.message).slice(0, 500);
+  return (code ? ` (${code})` : '') + (detail ? `: ${detail}` : '');
+};
+
+const requestModel = async (endpoint: string, apiKey: string | undefined, payload: unknown, timeoutMs: number) => {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let response: Response | undefined;
+  let body: unknown;
   try {
-    const value = await response.json() as unknown;
-    if (value && typeof value === 'object' && !Array.isArray(value)) payload = value as Record<string, unknown>;
-  } catch { /* use a status-only error when the provider body is not JSON */ }
-  const rawError = payload.error && typeof payload.error === 'object' && !Array.isArray(payload.error)
-    ? payload.error as Record<string, unknown> : {};
-  const code = typeof rawError.code === 'string' ? rawError.code.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 80) : '';
-  const detail = typeof rawError.message === 'string'
-    ? rawError.message.replace(/Bearer\s+\S+/gi, '[redacted]').replace(/sk-[A-Za-z0-9_-]{12,}/g, '[redacted]').slice(0, 500)
-    : '';
-  return `OpenAI Responses API returned HTTP ${response.status}${code ? ` (${code})` : ''}${detail ? `: ${detail}` : ''}`;
+    response = await fetch(endpoint, {
+      method: 'POST', redirect: 'error', signal,
+      headers: {
+        accept: 'application/json', 'content-type': 'application/json',
+        ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    try {
+      body = await response.json();
+    } catch (error) {
+      // An HTTP failure can have a non-JSON response. Preserve its status for retry policy.
+      if (response.ok || signal.aborted) throw error;
+    }
+  } catch (error) {
+    const timedOut = signal.aborted || (error instanceof Error && error.name === 'TimeoutError');
+    if (timedOut) throw new ProviderError('Model provider request timed out', undefined, true, 'timeout');
+    if (error instanceof SyntaxError) throw new ProviderError('Model provider returned an invalid JSON response', response?.status, false, 'invalid_response');
+    throw new ProviderError('Model provider request failed before a complete response was received', undefined, true, 'transport');
+  }
+  const status = response.status;
+  if (!response.ok) {
+    const retryable = status === 408 || status === 409 || status === 429 || status >= 500;
+    throw new ProviderError(`Model provider returned HTTP ${status}${providerErrorDetail(body, apiKey)}`, status, retryable, status === 408 ? 'timeout' : 'http');
+  }
+  if (!isRecord(body) || body.error != null) {
+    throw new ProviderError(`Model provider returned an invalid response${providerErrorDetail(body, apiKey)}`, status, false, 'invalid_response');
+  }
+  return { raw: body, response };
+};
+
+const validateTurn = (calls: ToolCall[], content: unknown, refusal: unknown, status: number): void => {
+  if (typeof refusal === 'string' && refusal.trim()) throw new ProviderError('Model declined the request', status, false, 'invalid_response');
+  if (!calls.length && (typeof content !== 'string' || !content.trim())) {
+    throw new ProviderError('Model returned neither text nor a tool call', status, false, 'invalid_response');
+  }
+  const ids = new Set<string>();
+  for (const call of calls) {
+    if (!call.id.trim() || !call.function.name.trim() || ids.has(call.id)) {
+      throw new ProviderError('Model returned an empty tool name or a missing or repeated tool call ID', status, false, 'invalid_response');
+    }
+    ids.add(call.id);
+  }
 };
 
 export class OpenAICompatibleProvider implements ModelProvider {
@@ -85,52 +135,36 @@ export class OpenAICompatibleProvider implements ModelProvider {
       ...(request.sampling.reasoningEffort !== undefined ? { reasoning_effort: request.sampling.reasoningEffort } : {}),
     };
     const started = performance.now();
-    let response: Response;
-    try {
-      response = await fetch(this.endpoint, {
-        method: 'POST',
-        redirect: 'error',
-        headers: {
-          accept: 'application/json',
-          'content-type': 'application/json',
-          ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(request.sampling.requestTimeoutMs),
-      });
-    } catch (error) {
-      const timedOut = error instanceof Error && error.name === 'TimeoutError';
-      throw new ProviderError(
-        timedOut ? 'Model provider request timed out' : 'Model provider request failed before a response was received',
-        undefined, true, timedOut ? 'timeout' : 'transport',
-      );
-    }
-    if (!response.ok) {
-      const retryable = response.status === 408 || response.status === 409 || response.status === 429 || response.status >= 500;
-      throw new ProviderError(`Model provider returned HTTP ${response.status}`, response.status, retryable, response.status === 408 ? 'timeout' : 'http');
-    }
-    let raw: Record<string, unknown>;
-    try {
-      raw = await response.json() as Record<string, unknown>;
-    } catch {
-      throw new ProviderError('Model provider returned an invalid JSON response', response.status, false, 'invalid_response');
-    }
+    const { raw, response } = await requestModel(this.endpoint, this.apiKey, payload, request.sampling.requestTimeoutMs);
     const choices = raw.choices;
     const choice = Array.isArray(choices) ? choices[0] as Record<string, unknown> | undefined : undefined;
+    if (choice?.finish_reason === 'length' || choice?.finish_reason === 'content_filter') {
+      throw new ProviderError(`Chat response was cut short (${choice.finish_reason})`, response.status, false, 'invalid_response');
+    }
     const message = choice?.message;
     if (!message || typeof message !== 'object' || Array.isArray(message)) throw new ProviderError('Model provider response did not include a chat message', response.status, false, 'invalid_response');
     const normalizedMessage = message as Record<string, unknown>;
+    if (normalizedMessage.role !== undefined && normalizedMessage.role !== 'assistant') {
+      throw new ProviderError('Expected a message from the assistant', response.status, false, 'invalid_response');
+    }
     const toolCalls = normalizedMessage.tool_calls;
-    if (toolCalls !== undefined && !Array.isArray(toolCalls)) throw new ProviderError('Model provider returned malformed tool calls', response.status, false, 'invalid_response');
+    if (toolCalls != null && !Array.isArray(toolCalls)) throw new ProviderError('Model provider returned malformed tool calls', response.status, false, 'invalid_response');
     const returnedToolCalls: ToolCall[] = (Array.isArray(toolCalls) ? toolCalls : []).map((rawCall) => {
-      const call = rawCall as Record<string, unknown>;
+      if (!isRecord(rawCall) || (rawCall.type !== undefined && rawCall.type !== 'function')) {
+        throw new ProviderError('Model provider returned a malformed function call', response.status, false, 'invalid_response');
+      }
+      const call = rawCall;
       const fn = call.function as Record<string, unknown> | undefined;
       if (typeof call.id !== 'string' || typeof fn?.name !== 'string' || typeof fn.arguments !== 'string') {
         throw new ProviderError('Model provider returned a malformed function call', response.status, false, 'invalid_response');
       }
       return { id: call.id, type: 'function', function: { name: fn.name, arguments: fn.arguments } };
     });
+    if (choice?.finish_reason === 'tool_calls' && !returnedToolCalls.length) {
+      throw new ProviderError('Chat response is missing its tool calls', response.status, false, 'invalid_response');
+    }
     const content = normalizedMessage.content;
+    validateTurn(returnedToolCalls, content, normalizedMessage.refusal, response.status);
     const normalized = {
       role: 'assistant' as const,
       content: typeof content === 'string' ? content : null,
@@ -173,7 +207,8 @@ export class OpenAIResponsesProvider implements ModelProvider {
       throw new ProviderError('The Responses API adapter does not support a seed; remove the seed setting or use Chat Completions', undefined, false, 'invalid_response');
     }
     const tools = request.tools.map(({ function: fn }) => ({
-      type: 'function', name: fn.name, description: fn.description, parameters: fn.parameters,
+      // Responses otherwise normalizes optional fields into required ones, breaking partial edits.
+      type: 'function', name: fn.name, description: fn.description, parameters: fn.parameters, strict: false,
     }));
     const payload = {
       model: request.model,
@@ -188,40 +223,20 @@ export class OpenAIResponsesProvider implements ModelProvider {
       ...(request.sampling.topP !== undefined ? { top_p: request.sampling.topP } : {}),
     };
     const started = performance.now();
-    let response: Response;
-    try {
-      response = await fetch(this.endpoint, {
-        method: 'POST', redirect: 'error',
-        headers: {
-          accept: 'application/json', 'content-type': 'application/json',
-          ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(request.sampling.requestTimeoutMs),
-      });
-    } catch (error) {
-      const timedOut = error instanceof Error && error.name === 'TimeoutError';
-      throw new ProviderError(
-        timedOut ? 'Model provider request timed out' : 'Model provider request failed before a response was received',
-        undefined, true, timedOut ? 'timeout' : 'transport',
-      );
+    const { raw, response } = await requestModel(this.endpoint, this.apiKey, payload, request.sampling.requestTimeoutMs);
+    if (raw.status !== 'completed') {
+      throw new ProviderError('Responses API did not return a completed response', response.status, false, 'invalid_response');
     }
-    if (!response.ok) {
-      const retryable = response.status === 408 || response.status === 409 || response.status === 429 || response.status >= 500;
-      const message = await readProviderError(response);
-      throw new ProviderError(message, response.status, retryable, response.status === 408 ? 'timeout' : 'http');
-    }
-    let raw: Record<string, unknown>;
-    try { raw = await response.json() as Record<string, unknown>; }
-    catch { throw new ProviderError('Model provider returned an invalid JSON response', response.status, false, 'invalid_response'); }
     if (!Array.isArray(raw.output)) throw new ProviderError('Responses API response did not include output items', response.status, false, 'invalid_response');
 
     let text = '';
     let refusal: string | null = null;
     const returnedToolCalls: ToolCall[] = [];
     for (const rawItem of raw.output) {
-      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
-      const item = rawItem as Record<string, unknown>;
+      if (!isRecord(rawItem) || (rawItem.status !== undefined && rawItem.status !== 'completed')) {
+        throw new ProviderError('Responses API returned a malformed or incomplete output item', response.status, false, 'invalid_response');
+      }
+      const item = rawItem;
       if (item.type === 'function_call') {
         if (typeof item.name !== 'string' || typeof item.arguments !== 'string' || typeof item.call_id !== 'string') {
           throw new ProviderError('Responses API returned a malformed function call', response.status, false, 'invalid_response');
@@ -236,6 +251,7 @@ export class OpenAIResponsesProvider implements ModelProvider {
         }
       }
     }
+    validateTurn(returnedToolCalls, text, refusal, response.status);
     const usage = raw.usage && typeof raw.usage === 'object' && !Array.isArray(raw.usage) ? raw.usage as Record<string, unknown> : null;
     return {
       id: typeof raw.id === 'string' ? raw.id : randomUUID(),
@@ -263,10 +279,10 @@ export class DeterministicMockProvider implements ModelProvider {
     adapter: 'mock',
     adapterVersion: '1.0.0',
   };
-  private nextCompletion = 0;
 
   async complete(request: ProviderRequest): Promise<ProviderResponse> {
-    const index = this.nextCompletion++;
+    // Resume from the persisted transcript even when a fresh process creates this provider.
+    const index = request.messages.filter((message) => message.role === 'assistant').length;
     const assistant = index === 0
       ? {
           role: 'assistant' as const,

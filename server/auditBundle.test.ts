@@ -89,6 +89,60 @@ describe('joined owner audit bundle', () => {
     expect(verifyJoinedAuditBundle(missing).client.transcriptPresent).toBe(false);
   });
 
+  it('replays compact exports and catches an incorrect state even with a matching checkpoint index hash', async () => {
+    const { app, adminHeaders, runId, server: full } = await createFixture();
+    const response = await app.inject({
+      method: 'GET', url: `/admin/v1/runs/${runId}/export?checkpointMode=state-hashes`, headers: adminHeaders,
+    });
+    expect(response.statusCode).toBe(200);
+    const compact = response.json() as ServerAuditExport;
+    expect(compact).toMatchObject({ checkpointMode: 'state-hashes', integrity: { checkpointMode: 'state-hashes' } });
+    expect(compact.checkpoints).toEqual(full.checkpoints.map(({ step, revision, stateHash, createdAt }) => ({ step, revision, stateHash, createdAt })));
+    const verify = (server: ServerAuditExport) => verifyJoinedAuditBundle(createJoinedAuditBundle({ server, client: { rawTranscript: null, records: [] } }));
+    expect(verify(compact)).toMatchObject({ verified: true, replay: { matchedSteps: 2 } });
+
+    const retainedSession = structuredClone(compact);
+    retainedSession.checkpoints[0]!.session = full.checkpoints[0]!.session;
+    expect(verify(retainedSession).integrityIssues).toContain('Checkpoint 0 contains unexpected session fields');
+
+    const missingMode = structuredClone(compact);
+    delete missingMode.integrity.checkpointMode;
+    expect(verify(missingMode).integrityIssues).toContain('Checkpoint mode mismatch');
+
+    delete full.checkpoints[0]!.session;
+    expect(verify(full).integrityIssues).toContain('Checkpoint 0 session JSON is missing or invalid');
+
+    compact.checkpoints[1]!.stateHash = compact.checkpoints[0]!.stateHash;
+    compact.integrity.checkpointsHash = hashJson(compact.checkpoints);
+    expect(verify(compact)).toMatchObject({
+      verified: false, integrityIssues: [],
+      replay: { matchedSteps: 1, firstDivergence: { step: 1, reason: 'replayed BankState differs from monthly checkpoint' } },
+    });
+  }, 15_000);
+
+  it('checks the raw transcript against the supplied records even when both have valid hashes', async () => {
+    const { runId, server } = await createFixture();
+    const rawTranscript = sampleTranscript(runId);
+    const records = parseClientTranscript(rawTranscript).records.reverse();
+    const bundle = createJoinedAuditBundle({ server, client: { rawTranscript, records } });
+    const verification = verifyJoinedAuditBundle(bundle);
+    expect(verification).toMatchObject({ verified: false, client: { transcriptHashValid: false }, replay: { replayed: true } });
+    expect(verification.integrityIssues).toContain('client transcript records hash mismatch');
+  });
+
+  it('detects mixed runs, repeated events and missing terminal records during collection', async () => {
+    const { runId, server } = await createFixture();
+    const rawTranscript = sampleTranscript('another-run') + sampleTranscript(runId);
+    const runState = { format: 'banksim-client-run', runId, terminalReason: 'horizon_reached', transcriptGaps: [] };
+    const bundle = createJoinedAuditBundle({ server, client: { rawTranscript, records: [], runState } });
+    expect(bundle.client.completeness).toBe('partial-with-gaps');
+    expect(bundle.client.transcriptParseErrors).toHaveLength(2);
+    expect(verifyJoinedAuditBundle(bundle).integrityIssues).toEqual(expect.arrayContaining([
+      'Client transcript run ID differs from server run ID',
+      'Client transcript missing or inconsistent final outcome',
+    ]));
+  });
+
   it('finds a corrupted recorded decision and reports the first divergent month', async () => {
     const { server } = await createFixture();
     const bundle = createJoinedAuditBundle({ server, client: { rawTranscript: null, records: [] } });

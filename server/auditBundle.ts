@@ -15,12 +15,14 @@ export interface ServerAuditExport {
   openingSessionCodec: string;
   currentSession: unknown;
   currentSessionCodec: string;
+  checkpointMode?: 'state-hashes';
   checkpoints: Array<{
     step: number;
     revision: number;
     stateHash: string;
-    sessionHash: string;
-    sessionCodec: string;
+    sessionHash?: string;
+    sessionCodec?: string;
+    session?: unknown;
     createdAt: string;
   }>;
   commands: unknown[];
@@ -79,7 +81,7 @@ const checkpointIndex = (checkpoints: ServerAuditExport['checkpoints']) => check
   step: checkpoint.step,
   revision: checkpoint.revision,
   stateHash: checkpoint.stateHash,
-  sessionHash: checkpoint.sessionHash,
+  ...(checkpoint.sessionHash !== undefined ? { sessionHash: checkpoint.sessionHash } : {}),
   createdAt: checkpoint.createdAt,
 }));
 
@@ -88,12 +90,14 @@ export const createServerAuditIntegrity = (args: {
   run: unknown;
   openingSession: unknown;
   currentSession: unknown;
+  checkpointMode?: ServerAuditExport['checkpointMode'];
   checkpoints: ServerAuditExport['checkpoints'];
   commands: unknown[];
   serverAudit: unknown[];
   finalStateHash: string;
 }) => ({
   algorithm: 'sha256',
+  ...(args.checkpointMode !== undefined ? { checkpointMode: args.checkpointMode } : {}),
   checkpointCount: args.checkpoints.length,
   manifestHash: hashJsonSafe(args.manifest),
   runHash: hashJsonSafe(args.run),
@@ -110,18 +114,38 @@ export const parseClientTranscript = (raw: string | null): { records: unknown[];
   if (raw === null) return { records: [], errors: [] };
   const records: unknown[] = [];
   const errors: string[] = [];
+  const eventIds = new Set<string>();
   for (const [index, line] of raw.split(/\r?\n/).entries()) {
     if (line.length === 0) continue;
     let record: unknown;
     try { record = JSON.parse(line) as unknown; }
     catch { errors.push(`Line ${index + 1} is not valid JSON`); continue; }
-    if (!isRecord(record) || typeof record.type !== 'string' || typeof record.eventId !== 'string') {
+    if (!isRecord(record) || typeof record.type !== 'string' || typeof record.eventId !== 'string' || !record.type.trim() || !record.eventId.trim()) {
       errors.push(`Line ${index + 1} is missing its event type or ID`);
       continue;
     }
+    if (eventIds.has(record.eventId)) errors.push(`Line ${index + 1} repeats an event ID`);
+    eventIds.add(record.eventId);
     records.push(record);
   }
   return { records, errors };
+};
+
+const missingOutcome = (records: unknown[], state?: JsonRecord): boolean => {
+  if (state?.format !== 'banksim-client-run' || !state.terminalReason) return false;
+  const outcome = records.filter(isRecord).filter((record) => record.type === 'client_outcome').at(-1);
+  return outcome?.terminalReason !== state.terminalReason;
+};
+
+const transcriptCompleteness = (
+  raw: string | null, records: unknown[], errors: string[], state: JsonRecord | undefined,
+): JoinedAuditBundle['client']['completeness'] => {
+  if (raw === null) return 'missing-client-transcript';
+  if (!records.length || errors.length || (Array.isArray(state?.transcriptGaps) && state.transcriptGaps.length)
+    || records.some((record) => isRecord(record) && record.type === 'transcript_gap')) return 'partial-with-gaps';
+  if (!state?.terminalReason || typeof state.terminalReason !== 'string') return 'incomplete';
+  if (missingOutcome(records, state)) return 'partial-with-gaps';
+  return 'complete';
 };
 
 export const createJoinedAuditBundle = (args: {
@@ -141,15 +165,7 @@ export const createJoinedAuditBundle = (args: {
   if (state && state.runId !== runId) throw new Error('Client state run ID does not match server audit run ID');
   if (summary && summary.runId !== runId) throw new Error('Client summary run ID does not match server audit run ID');
   const transcriptPresent = args.client.rawTranscript !== null;
-  const gaps = Array.isArray(state?.transcriptGaps) ? state.transcriptGaps : [];
-  const terminal = state?.terminalReason;
-  const completeness = !transcriptPresent
-    ? 'missing-client-transcript'
-    : gaps.length > 0 || transcriptParseErrors.length > 0
-      ? 'partial-with-gaps'
-      : typeof terminal === 'string' && terminal.length > 0
-        ? 'complete'
-        : 'incomplete';
+  const completeness = transcriptCompleteness(args.client.rawTranscript, records, transcriptParseErrors, state);
   const clientIntegrity = {
     algorithm: 'sha256',
     rawTranscriptHash: args.client.rawTranscript === null ? null : sha256(args.client.rawTranscript),
@@ -157,7 +173,7 @@ export const createJoinedAuditBundle = (args: {
     recordsHash: hashJsonSafe(records),
     runSummaryHash: summary ? hashJsonSafe(summary) : null,
     runStateHash: state ? hashJsonSafe(state) : null,
-    playerExportHash: args.client.playerExport === undefined ? null : hashJsonSafe(args.client.playerExport),
+    playerExportHash: args.client.playerExport == null ? null : hashJsonSafe(args.client.playerExport),
   };
   const client = {
     completeness,
@@ -204,6 +220,8 @@ const decodeSession = (encoded: unknown, label: string, issues: string[]) => {
 const verifyServerIntegrity = (server: ServerAuditExport, issues: string[]) => {
   const integrity = server.integrity;
   if (server.bundleVersion !== 2 || integrity.algorithm !== 'sha256') issues.push('Unsupported server audit bundle or integrity version');
+  if (server.checkpointMode !== undefined && server.checkpointMode !== 'state-hashes') issues.push('Unsupported checkpoint mode');
+  if (server.checkpointMode !== integrity.checkpointMode) issues.push('Checkpoint mode mismatch');
   addIntegrityIssue(issues, 'manifest', integrity.manifestHash, hashJsonSafe(server.manifest));
   addIntegrityIssue(issues, 'run', integrity.runHash, hashJsonSafe(server.run));
   addIntegrityIssue(issues, 'opening session', integrity.openingSessionHash, hashJsonSafe(server.openingSession));
@@ -223,6 +241,14 @@ const verifyServerIntegrity = (server: ServerAuditExport, issues: string[]) => {
 
   const opening = decodeSession(server.openingSessionCodec, 'Opening', issues);
   const current = decodeSession(server.currentSessionCodec, 'Current', issues);
+  const run = isRecord(server.run) ? server.run : undefined;
+  if (!run || typeof run.runId !== 'string' || !run.runId) issues.push('Missing server run ID');
+  if (opening && current) {
+    if (opening.runId !== run?.runId || current.runId !== run?.runId) issues.push('Session run ID mismatch');
+    if (current.status !== run?.status || current.revision !== run?.revision) issues.push('Current session status or revision mismatch');
+    addIntegrityIssue(issues, 'session opening state', hashBankState(opening.openingState), hashBankState(current.openingState));
+    addIntegrityIssue(issues, 'session configuration', hashJsonSafe(opening.config), hashJsonSafe(current.config));
+  }
   if (opening) {
     addIntegrityIssue(issues, 'opening session codec', hashJsonSafe(server.openingSession), hashJsonSafe(opening));
   }
@@ -231,9 +257,19 @@ const verifyServerIntegrity = (server: ServerAuditExport, issues: string[]) => {
     addIntegrityIssue(issues, 'final state', integrity.finalStateHash, hashBankState(current.bankState));
   }
   for (const checkpoint of server.checkpoints) {
+    if (server.checkpointMode === 'state-hashes') {
+      // verifyRecordedReplay checks the opening hash and every subsequent monthly state.
+      if ('session' in checkpoint || 'sessionHash' in checkpoint || 'sessionCodec' in checkpoint) {
+        issues.push(`Checkpoint ${checkpoint.step} contains unexpected session fields`);
+      }
+      continue;
+    }
+    if (!isRecord(checkpoint.session)) issues.push(`Checkpoint ${checkpoint.step} session JSON is missing or invalid`);
     const decoded = decodeSession(checkpoint.sessionCodec, `Checkpoint ${checkpoint.step}`, issues);
     if (decoded) {
       addIntegrityIssue(issues, `checkpoint ${checkpoint.step} session`, checkpoint.sessionHash, hashJsonSafe(decoded));
+      if (checkpoint.session !== undefined) addIntegrityIssue(issues, `checkpoint ${checkpoint.step} JSON`, checkpoint.sessionHash, hashJsonSafe(checkpoint.session));
+      if (decoded.runId !== run?.runId || decoded.revision !== checkpoint.revision) issues.push(`Checkpoint ${checkpoint.step} run ID or revision mismatch`);
       if (decoded.bankState.time.step !== checkpoint.step) issues.push(`Checkpoint ${checkpoint.step} session step mismatch`);
       addIntegrityIssue(issues, `checkpoint ${checkpoint.step} state`, checkpoint.stateHash, hashBankState(decoded.bankState));
     }
@@ -265,7 +301,7 @@ const verifyReplay = (
   });
 };
 
-export const verifyJoinedAuditBundle = (bundle: JoinedAuditBundle): AuditBundleVerification => {
+const verifyBundle = (bundle: JoinedAuditBundle): AuditBundleVerification => {
   const integrityIssues: string[] = [];
   if (bundle.format !== 'banksim-joined-audit' || bundle.formatVersion !== 1) integrityIssues.push('Unsupported joined audit bundle version');
   const decoded = verifyServerIntegrity(bundle.server, integrityIssues);
@@ -273,40 +309,57 @@ export const verifyJoinedAuditBundle = (bundle: JoinedAuditBundle): AuditBundleV
   addIntegrityIssue(integrityIssues, 'joined client payload', bundle.joinIntegrity.clientHash, hashJsonSafe(bundle.client));
   addIntegrityIssue(integrityIssues, 'client records', bundle.client.integrity.recordsHash, hashJsonSafe(bundle.client.records));
   addIntegrityIssue(integrityIssues, 'client record count', bundle.client.integrity.recordCount, bundle.client.records.length);
-  if (bundle.client.rawTranscript === null) {
-    if (bundle.client.completeness !== 'missing-client-transcript') integrityIssues.push('Missing client transcript is not marked explicitly');
-  } else {
-    addIntegrityIssue(integrityIssues, 'client transcript', bundle.client.integrity.rawTranscriptHash, sha256(bundle.client.rawTranscript));
-    try {
-      const parsed = parseClientTranscript(bundle.client.rawTranscript);
-      addIntegrityIssue(integrityIssues, 'client transcript records', bundle.client.integrity.recordsHash, hashJsonSafe(bundle.client.records));
-      addIntegrityIssue(integrityIssues, 'client transcript record count', bundle.client.integrity.recordCount, bundle.client.records.length);
-      if (hashJsonSafe(parsed.errors) !== hashJsonSafe(bundle.client.transcriptParseErrors)) integrityIssues.push('Client transcript parse-error inventory mismatch');
-      if (parsed.errors.length > 0) integrityIssues.push('Client transcript contains incomplete or malformed records');
-    } catch (error) {
-      integrityIssues.push(error instanceof Error ? error.message : 'Client transcript parse failed');
-    }
+  const { rawTranscript, runState, runSummary, playerExport, integrity } = bundle.client;
+  if (bundle.joinIntegrity.algorithm !== 'sha256' || integrity.algorithm !== 'sha256') integrityIssues.push('Unsupported joined audit integrity algorithm');
+  const parsed = parseClientTranscript(rawTranscript);
+  const state = isRecord(runState) ? runState : undefined;
+  const serverRunId = isRecord(bundle.server.run) ? bundle.server.run.runId : undefined;
+  const completeness = transcriptCompleteness(rawTranscript, parsed.records, parsed.errors, state);
+  if (bundle.client.completeness !== completeness) integrityIssues.push('Client transcript completeness mismatch');
+  addIntegrityIssue(integrityIssues, 'client transcript', integrity.rawTranscriptHash, rawTranscript === null ? null : sha256(rawTranscript));
+  addIntegrityIssue(integrityIssues, 'client transcript records', integrity.recordsHash, hashJsonSafe(parsed.records));
+  addIntegrityIssue(integrityIssues, 'client transcript record count', integrity.recordCount, parsed.records.length);
+  if (hashJsonSafe(parsed.errors) !== hashJsonSafe(bundle.client.transcriptParseErrors)) integrityIssues.push('Client transcript parse-error inventory mismatch');
+  if (parsed.errors.length > 0 || (rawTranscript !== null && !parsed.records.length)) integrityIssues.push('Client transcript contains incomplete or malformed records');
+  if (rawTranscript !== null && missingOutcome(parsed.records, state)) integrityIssues.push('Client transcript missing or inconsistent final outcome');
+  if (parsed.records.some((record) => isRecord(record) && (
+    ('runId' in record && record.runId !== serverRunId) ||
+    (isRecord(record.responseBody) && 'runId' in record.responseBody && record.responseBody.runId !== serverRunId)
+  ))) integrityIssues.push('Client transcript run ID differs from server run ID');
+  for (const [label, value, expected] of [
+    ['client run state', runState, integrity.runStateHash],
+    ['client summary', runSummary, integrity.runSummaryHash],
+    ['player export', playerExport, integrity.playerExportHash],
+  ] as const) {
+    addIntegrityIssue(integrityIssues, label, expected, value === null ? null : hashJsonSafe(value));
+    if (value !== null && (!isRecord(value) || value.runId !== serverRunId)) integrityIssues.push(`${label} run ID differs from server run ID`);
   }
-  if (bundle.client.runState !== null) {
-    addIntegrityIssue(integrityIssues, 'client run state', bundle.client.integrity.runStateHash, hashJsonSafe(bundle.client.runState));
-    const clientRunId = isRecord(bundle.client.runState) ? bundle.client.runState.runId : undefined;
-    const serverRunId = isRecord(bundle.server.run) ? bundle.server.run.runId : undefined;
-    if (clientRunId !== serverRunId) integrityIssues.push('Client state run ID differs from server run ID');
-    const prompt = isRecord(bundle.client.runState) && isRecord(bundle.client.runState.prompt) ? bundle.client.runState.prompt : undefined;
-    if (prompt && typeof prompt.bytesBase64 === 'string' && typeof prompt.sha256 === 'string') {
-      const promptHash = sha256(Buffer.from(prompt.bytesBase64, 'base64'));
-      if (promptHash !== prompt.sha256) integrityIssues.push('Saved client prompt hash does not match its original bytes');
-    }
+  const prompt = state?.prompt;
+  if (isRecord(prompt) && typeof prompt.bytesBase64 === 'string') {
+    const bytes = Buffer.from(prompt.bytesBase64, 'base64');
+    if (sha256(bytes) !== prompt.sha256 || new TextDecoder('utf-8', { fatal: true }).decode(bytes) !== prompt.text) integrityIssues.push('Saved client prompt does not match its original bytes');
   }
-  if (bundle.client.runSummary !== null) addIntegrityIssue(integrityIssues, 'client summary', bundle.client.integrity.runSummaryHash, hashJsonSafe(bundle.client.runSummary));
-  if (bundle.client.playerExport !== null) addIntegrityIssue(integrityIssues, 'player export', bundle.client.integrity.playerExportHash, hashJsonSafe(bundle.client.playerExport));
   const replay = verifyReplay(bundle.server, decoded);
   const transcriptPresent = bundle.client.rawTranscript !== null;
   const client = {
     transcriptPresent,
-    transcriptHashValid: transcriptPresent && !integrityIssues.some((issue) => issue.startsWith('client transcript')),
+    transcriptHashValid: transcriptPresent && !integrityIssues.some((issue) => /^client (transcript|record)/i.test(issue)),
     recordCount: bundle.client.records.length,
-    completeness: bundle.client.completeness,
+    completeness,
   };
   return { verified: integrityIssues.length === 0 && replay.replayed, integrityIssues, replay, client };
+};
+
+// The CLI accepts untrusted JSON. Structural failures must fail verification just like hash mismatches.
+export const verifyJoinedAuditBundle = (bundle: JoinedAuditBundle): AuditBundleVerification => {
+  try {
+    return verifyBundle(bundle);
+  } catch (error) {
+    return {
+      verified: false,
+      integrityIssues: [`Invalid audit bundle: ${error instanceof Error ? error.message : 'invalid structure'}`],
+      replay: { replayed: false, matchedSteps: 0, firstDivergence: null, finalStateHash: null },
+      client: { transcriptPresent: false, transcriptHashValid: false, recordCount: 0, completeness: 'unknown' },
+    };
+  }
 };

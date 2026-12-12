@@ -6,6 +6,10 @@ You manage the bank month by month. You set deposit prices, lending policy, capi
 
 The aim is not simply to keep every regulatory ratio as high as possible. A good strategy must balance profitability, franchise growth, funding stability and resilience.
 
+## Evaluate model players
+
+Run `npm run eval:local` after installing dependencies to start a private game API and Eval Studio. The [evaluation quickstart](docs/evaluation/quickstart.md) covers setup, a free mock run, model comparisons and replay.
+
 ## The bank
 
 The default bank has about £14 billion of assets. It is funded mainly by customer deposits.

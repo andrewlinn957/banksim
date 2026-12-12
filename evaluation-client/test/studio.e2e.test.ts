@@ -137,7 +137,7 @@ describe('Local Eval Studio end-to-end', () => {
       expect(candidate.result?.scenarioScore).toBeTypeOf('number');
       expect(candidate.result?.evaluationProvenance).toMatchObject({
         provider: { name: 'BankSim deterministic mock', api: 'deterministic-script', adapter: 'mock', adapterVersion: '1.0.0' },
-        reasoningEffort: null, contextManagementPolicy: 'manual-transcript-windowed-tool-results-v1',
+        reasoningEffort: null, contextManagementPolicy: 'manual-transcript-windowed-tool-results-v2',
         runBudget: { maxModelTurns: 10, maxToolCalls: 20, maxNoProgressTurns: 24 },
       });
       expect(candidate.result?.tokenUsage).toMatchObject({ inputTokens: 0, outputTokens: 0 });

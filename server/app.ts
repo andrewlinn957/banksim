@@ -120,7 +120,7 @@ const tokenEqual = (left: string, right: string) => {
 };
 
 const bearer = (authorization: string | undefined): string | undefined => {
-  const match = authorization?.match(/^Bearer ([A-Za-z0-9_-]{40,})$/);
+  const match = authorization?.match(/^Bearer +([A-Za-z0-9._~+\/-]+=*)$/i);
   return match?.[1];
 };
 
@@ -159,7 +159,7 @@ const controlValues = (session: PlayerSessionState) => {
 const controlDefinitions = (session: PlayerSessionState, maxAdvanceMonths: number, maxPageSize: number) => {
   const limits = buildTreasuryTransactionLimits(session.bankState, session.config, session.actionForm, session.queuedTransactions);
   const floors = riskAppetiteFloorsFor(session.bankState, session.config);
-  const currentRiskTargets = session.pendingRiskAppetite ?? session.bankState.behaviour.riskAppetite;
+  const currentRiskTargets = session.pendingRiskAppetite === undefined ? session.bankState.behaviour.riskAppetite : session.pendingRiskAppetite;
   return {
     controls: PLAYER_CONTROL_REGISTRY.map(({ id, area, label, description, formFields, category, guiLocation, units, choices, fieldChoices, areaChoices, minimum, maximum, increment, persistent }) => ({
       id, area, label, description, inputFields: [...formFields], category, guiLocation, units,
@@ -196,7 +196,8 @@ const controlDefinitions = (session: PlayerSessionState, maxAdvanceMonths: numbe
     riskAppetite: {
       floors,
       maximums: { cet1: 1, leverage: 1, lcr: 10, nsfr: 10, irrbbEveLimit: null },
-      pending: session.pendingRiskAppetite === undefined ? null : session.pendingRiskAppetite,
+      pending: session.pendingRiskAppetite ?? null,
+      pendingReset: session.pendingRiskAppetite === null,
       effective: currentRiskTargets ?? null,
     },
     treasuryLimits: {
@@ -254,6 +255,7 @@ const routeSecurity = OpenApiSecurity;
 
 export const createBankSimServer = async (options: BankSimServerOptions): Promise<FastifyInstance> => {
   if (!options.adminToken || options.adminToken.length < 32) throw new Error('BANKSIM_ADMIN_TOKEN must be at least 32 characters');
+  if (!bearer(`Bearer ${options.adminToken}`)) throw new Error('BANKSIM_ADMIN_TOKEN must use bearer token characters');
   const maxAdvanceMonths = options.maxAdvanceMonths ?? DEFAULT_MAX_ADVANCE_MONTHS;
   const maxHorizonMonths = options.maxHorizonMonths ?? DEFAULT_MAX_HORIZON_MONTHS;
   const scenarioDefinitions = options.scenarioDefinitions ?? scenarios;
@@ -314,6 +316,9 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
       return sendProblem(reply, request.id, 400, 'INVALID_REQUEST', 'Request failed schema validation', issues);
     }
     if (error.statusCode === 413) return sendProblem(reply, request.id, 413, 'PAYLOAD_TOO_LARGE', 'Request body exceeds the configured limit');
+    if (error.statusCode === 429) return sendProblem(reply, request.id, 429, 'RATE_LIMITED', 'Request rate limit exceeded');
+    if (error.statusCode === 415) return sendProblem(reply, request.id, 415, 'UNSUPPORTED_MEDIA_TYPE', 'Use application/json for request bodies');
+    if (error.statusCode === 400) return sendProblem(reply, request.id, 400, 'INVALID_REQUEST', 'Malformed request');
     request.log.error({ requestId: request.id }, 'BankSim API request failed');
     return sendProblem(reply, request.id, 500, 'INTERNAL_ERROR', 'The request could not be completed');
   });
@@ -385,7 +390,10 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
       let startDate: Date | undefined;
       if (body.startDate !== undefined) {
         startDate = new Date(body.startDate);
-        if (!Number.isFinite(startDate.getTime())) return sendProblem(reply, request.id, 400, 'INVALID_START_DATE', 'Start date must be a valid ISO date');
+        const day = body.startDate.slice(0, 10);
+        const midnight = new Date(day);
+        if (!/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(body.startDate) ||
+            !Number.isFinite(startDate.getTime()) || !Number.isFinite(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== day) return sendProblem(reply, request.id, 400, 'INVALID_START_DATE', 'Start date must be a valid ISO date');
       }
       const preparedOriginal = prepareScenarioSession(body.scenarioId, { seed: body.seed, startDate }, scenarioDefinitions);
       const config = structuredClone(preparedOriginal.config);
@@ -457,22 +465,32 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
       });
     });
 
-    adminApi.get('/runs/:runId/export', { schema: { tags: ['admin'], params: RunIdParams, security: routeSecurity, response: { 401: ApiErrorResponse } } }, async (request, reply) => {
+    adminApi.get('/runs/:runId/export', { schema: {
+      tags: ['admin'], params: RunIdParams, security: routeSecurity, response: { 401: ApiErrorResponse },
+      querystring: Type.Object({ checkpointMode: Type.Optional(Type.Union([Type.Literal('full'), Type.Literal('state-hashes')])) }),
+    } }, async (request, reply) => {
       const runId = getAdminId(request);
       return withRunLock(runId, () => {
       const run = options.store.getRun(runId);
       if (!run) return sendProblem(reply, request.id, 404, 'RUN_NOT_FOUND', 'Run not found');
-      const checkpoints = options.store.listCheckpoints(runId).map((row) => ({
-        step: Number(row.step), revision: Number(row.revision), stateHash: String(row.state_hash),
-        sessionCodec: String(row.session_json), session: decodePlayerSessionState(String(row.session_json)), createdAt: String(row.created_at),
-      }));
+      // Session snapshots include the entire growing timeline. Replay needs one
+      // opening snapshot and the state hash at each step, even on a ten-year run.
+      const compact = (request.query as { checkpointMode?: string }).checkpointMode === 'state-hashes';
+      const mode = compact ? { checkpointMode: 'state-hashes' as const } : {};
+      const rows = compact ? options.store.listCheckpointIndex(runId) : options.store.listCheckpoints(runId);
+      const openingSessionCodec = rows[0]?.session_json;
+      if (typeof openingSessionCodec !== 'string') return sendProblem(reply, request.id, 500, 'AUDIT_INCOMPLETE', 'Run opening checkpoint is missing');
+      const openingSession = decodePlayerSessionState(openingSessionCodec);
       const finalSession = decodePlayerSessionState(run.sessionJson);
-      const openingSession = checkpoints[0]?.session;
-      if (!openingSession || !checkpoints[0]) return sendProblem(reply, request.id, 500, 'AUDIT_INCOMPLETE', 'Run opening checkpoint is missing');
-      const checkpointsWithHashes = checkpoints.map((checkpoint) => ({
-        ...checkpoint,
-        sessionHash: hashJson(JSON.parse(JSON.stringify(checkpoint.session)) as unknown),
-      }));
+      const checkpoints = rows.map((row, index) => {
+        const checkpoint = {
+          step: Number(row.step), revision: Number(row.revision), stateHash: String(row.state_hash), createdAt: String(row.created_at),
+        };
+        if (compact) return checkpoint;
+        const sessionCodec = String(row.session_json);
+        const session = index === 0 ? openingSession : decodePlayerSessionState(sessionCodec);
+        return { ...checkpoint, sessionCodec, session, sessionHash: hashJson(JSON.parse(JSON.stringify(session)) as unknown) };
+      });
       const runDetails = { runId, status: run.status, revision: run.revision, stopReason: run.stopReason, createdAt: run.createdAt, updatedAt: run.updatedAt };
       const commands = options.store.listCommands(runId);
       const serverAudit = options.store.listAuditRecords(runId);
@@ -482,10 +500,11 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
         manifest: run.manifest,
         run: runDetails,
         openingSession,
-        openingSessionCodec: checkpoints[0].sessionCodec,
+        openingSessionCodec,
         currentSession: finalSession,
         currentSessionCodec: run.sessionJson,
-        checkpoints: checkpointsWithHashes,
+        ...mode,
+        checkpoints,
         commands,
         serverAudit,
         clientTranscript: { completeness: 'not-collected-by-server', records: [], note: 'Provider transcript is client-reported provenance and must be joined by the owner collection workflow.' },
@@ -495,7 +514,8 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
         run: payload.run,
         openingSession: payload.openingSession,
         currentSession: payload.currentSession,
-        checkpoints: checkpointsWithHashes,
+        ...mode,
+        checkpoints,
         commands,
         serverAudit,
         finalStateHash: hashBankState(finalSession.bankState),
@@ -513,7 +533,7 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
           return sendProblem(reply, request.id, 409, 'INCOMPATIBLE_ENGINE', 'Replay requires the recorded engine release and Node runtime');
         }
         const session = decodePlayerSessionState(run.sessionJson);
-        const checkpoints = options.store.listCheckpoints(runId).map((row) => ({ step: Number(row.step), stateHash: String(row.state_hash) }));
+        const checkpoints = options.store.listCheckpointIndex(runId).map((row) => ({ step: Number(row.step), stateHash: String(row.state_hash) }));
         const serverAudit = options.store.listAuditRecords(runId);
         const replay = verifyRecordedReplay({
           runId,
@@ -589,6 +609,8 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
         evaluationLimits: run.manifest.evaluationLimits,
         agentOverview: buildPlayerAgentOverview(session),
         contractVersion: 'banksim-agent-compact-v1',
+        controlContractVersion: TOOL_CONTRACT_VERSION,
+        reportContractVersion: REPORT_CONTRACT_VERSION,
       };
       recordRead(runId, request, data);
       return data;
@@ -612,6 +634,7 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
         runId,
         reports: playerReportAvailability(session).map((report) => ({
           ...report,
+          available: report.available && (report.id !== 'report.player_export' || authByRequest.get(request)!.scopes.includes('player:export')),
           querySchema: reportQuerySchemas.get(report.id),
         })),
       };
@@ -623,6 +646,7 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
       requireScope(request, 'player:read');
       const { runId, reportId } = request.params as { runId: string; reportId: string };
       const { session } = loadSession(runId);
+      if (reportId === 'report.player_export') requireScope(request, 'player:export');
       const definition = PLAYER_REPORT_REGISTRY.find((report) => report.id === reportId);
       if (!definition) return sendProblem(reply, request.id, 404, 'REPORT_NOT_FOUND', 'Report not found');
       const querySchema = reportQuerySchemas.get(reportId)!;
@@ -688,12 +712,23 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
       let latestEvents: unknown[] = [];
       let lastCloseDetails: Record<string, unknown> = {};
       try {
-        while (completed < months && session.status === 'active') {
+        // A crash may separate the last committed checkpoint from its command response.
+        // Preserve that close's details, and never advance through a committed pause.
+        const paused = completed > 0 && session.stopReason === 'safety_pause';
+        if (completed > 0 && (paused || completed >= months || session.status !== 'active')) {
+          const close = options.store.lastMonthClose(runId);
+          if (close?.commandId !== command.commandId || close.monthIndex !== completed) {
+            throw new Error('Missing committed close for interrupted advance');
+          }
+          latestEvents = close.events;
+          lastCloseDetails = { attribution: close.attribution, executions: close.executions, pausedForAttention: paused };
+        }
+        while (!paused && completed < months && session.status === 'active') {
           if (session.horizonMonths !== undefined && session.bankState.time.step - session.openingState.time.step >= session.horizonMonths) break;
           const closed = closePlayerSessionMonth(session, controller);
           if (closed.accepted === false) {
             const response = buildCommandResponse(command.requestId, command.commandId, false, session, controller, { issues: closed.issues, errorCode: 'INVALID_DECISIONS' });
-            options.store.finishAdvanceCommand({ runId, commandId: command.commandId, response, commandStatus: 'rejected' });
+            options.store.finishAdvanceCommand({ runId, commandId: command.commandId, response, commandStatus: 'rejected', responseStatus: 422 });
             return response;
           }
           const nextSession = closed.session;
@@ -750,6 +785,7 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
     };
     recoverPendingCommands = async () => {
       for (const pending of options.store.pendingAdvanceCommands()) {
+        checkBuild(pending.runId);
         await withRunLock(pending.runId, () => resumeRunningCommand(pending));
       }
     };
@@ -760,7 +796,7 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
       checkBuild(runId);
       const command = options.store.getCommand(runId, commandId);
       if (!command) return sendProblem(reply, request.id, 404, 'COMMAND_NOT_FOUND', 'Command not found');
-      const data = command.status === 'running' ? await withRunLock(runId, () => resumeRunningCommand(command)) : command.responseJson ? JSON.parse(command.responseJson) as unknown : { commandId, status: command.status };
+      const data = command.status === 'running' ? await withRunLock(runId, () => resumeRunningCommand(options.store.getCommand(runId, commandId)!)) : command.responseJson ? JSON.parse(command.responseJson) as unknown : { commandId, status: command.status };
       const resolved = options.store.getCommand(runId, commandId);
       if (resolved && resolved.responseStatus !== 200) return reply.code(resolved.responseStatus).send(data);
       recordRead(runId, request, data);
@@ -807,7 +843,7 @@ export const createBankSimServer = async (options: BankSimServerOptions): Promis
           options.store.startCommand({ runId, commandId, bodyHash, requestJson: jsonForCommand(body), requestId: request.id, totalMonths: body.payload.months });
           const started = options.store.getCommand(runId, commandId)!;
           const result = executeAdvance(runId, started, body);
-          if ((result as { errorCode?: string }).errorCode === 'SERVER_ERROR') return reply.code(500).send(result);
+          if (!result.accepted) return reply.code(result.status === 'server_error' ? 500 : 422).send(result);
           return result;
         }
 

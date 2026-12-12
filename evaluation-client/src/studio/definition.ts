@@ -41,6 +41,7 @@ const candidate = (raw: unknown, index: number): StudioCandidate => {
     }
   }
   if (item.seed !== undefined) {
+    if (item.adapter === 'openai-responses') throw new Error(`Candidate ${index + 1} seed is unsupported by the Responses API`);
     if (!Number.isSafeInteger(item.seed) || (item.seed as number) < 0) throw new Error(`Candidate ${index + 1} seed must be a non-negative integer`);
     output.seed = item.seed as number;
   }
@@ -58,6 +59,7 @@ export const parseStudioDefinition = (value: unknown): StudioDefinition => {
   const candidates = Array.isArray(raw.candidates) ? raw.candidates.map(candidate) : [];
   if (candidates.length < 1 || candidates.length > 30) throw new Error('Add between 1 and 30 model candidates');
   if (new Set(candidates.map((item) => item.label.toLocaleLowerCase())).size !== candidates.length) throw new Error('Candidate labels must be unique');
+  if (new Set(candidates.map((item) => item.id.toLowerCase())).size !== candidates.length) throw new Error('Candidate IDs must be unique');
   if (!Array.isArray(raw.objectives)) throw new Error('Objectives must be a list of plain-language instructions');
   const objectives = raw.objectives.map((item, i) => text(item, `Objective ${i + 1}`, 2_000));
   if (objectives.length < 1 || objectives.length > 30) throw new Error('Add between 1 and 30 objectives');
@@ -67,7 +69,11 @@ export const parseStudioDefinition = (value: unknown): StudioDefinition => {
     return item as number;
   };
   const startDate = text(raw.startDate, 'startDate', 40);
-  if (!Number.isFinite(Date.parse(startDate))) throw new Error('startDate must be a valid date');
+  const date = startDate.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(startDate) ||
+      !Number.isFinite(Date.parse(startDate)) || new Date(date).toISOString().slice(0, 10) !== date) {
+    throw new Error('startDate must be a valid ISO calendar date or a timestamp with a time zone');
+  }
   const systemInstruction = raw.systemInstruction === undefined ? PLAYER_PROTOCOL_INSTRUCTIONS : raw.systemInstruction;
   if (typeof systemInstruction !== 'string' || systemInstruction.length > 100_000) throw new Error('systemInstruction must be text no longer than 100000 characters');
   const openingBriefingTemplate = raw.openingBriefingTemplate === undefined ? DEFAULT_OPENING_BRIEFING_TEMPLATE : raw.openingBriefingTemplate;
