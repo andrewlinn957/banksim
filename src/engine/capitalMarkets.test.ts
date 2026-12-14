@@ -86,6 +86,56 @@ describe('capital-markets bookbuild', () => {
     expect(repeat.demandAmount).toBeLessThan(first.demandAmount);
   });
 
+  it('prices the full prior year of successful issuance even beyond twice the reference amount', () => {
+    const state = cloneBankState(initialState);
+    const order = { instrument: 'at1' as const, targetAmount: 10e6, maxSpreadBps: 10_000 };
+    const initial = buildCapitalMarketsBook(state, baseConfig, order);
+    const transaction = {
+      ...initial, executedAmount: state.financial.capital.cet1, step: 0, date: state.time.date.toISOString(),
+    };
+    state.capitalMarkets = { transactions: [0, 1, 2].map(step => ({ ...transaction, step })) };
+    state.time.step = 12;
+    const heavy = buildCapitalMarketsBook(state, baseConfig, order);
+    state.time.step = 13;
+    const lighter = buildCapitalMarketsBook(state, baseConfig, order);
+    expect(heavy.recentIssuanceRatio).toBeCloseTo(3);
+    expect(lighter.recentIssuanceRatio).toBeCloseTo(2);
+    expect(heavy.demandAmount).toBeLessThan(lighter.demandAmount);
+    expect(heavy.clearingSpreadBps).toBeGreaterThan(lighter.clearingSpreadBps!);
+  });
+
+  it.each(['at1', 'tier2'] as const)('accounts for outstanding %s after recent issuance rolls off', instrument => {
+    const state = cloneBankState(initialState);
+    const capital = state.financial.capital;
+    const order = { instrument, targetAmount: 5e9, maxSpreadBps: 10_000 };
+    const quote = () => buildCapitalMarketsBook(state, baseConfig, order);
+    const supportingCapital = instrument === 'at1' ? capital.cet1 : capital.cet1 + capital.at1;
+    const limit = supportingCapital * (instrument === 'at1' ? 0.65 : 1);
+    const opening = quote();
+    capital[instrument] = 0.45 * supportingCapital;
+    const crowded = quote();
+    expect(crowded.executedAmount).toBeGreaterThan(0);
+    expect(crowded.executedAmount).toBeLessThan(opening.executedAmount);
+    expect(crowded.fundingMarketAssessment!.fairSpreadBps).toBeGreaterThan(opening.fundingMarketAssessment!.fairSpreadBps);
+    expect(crowded.executedAmount + capital[instrument]).toBeLessThanOrEqual(limit);
+    capital[instrument] = limit;
+    expect(quote()).toMatchObject({ status: 'failed-demand', executedAmount: 0, fundingMarketAssessment: { status: 'closed' } });
+    capital[instrument] = 0;
+    expect(quote().executedAmount).toBeGreaterThan(0);
+  });
+
+  it.each(['at1', 'tier2', 'senior'] as const)('closes and reopens %s as liquidity changes', instrument => {
+    const state = cloneBankState(initialState);
+    const quote = () => buildCapitalMarketsBook(state, baseConfig, { instrument, targetAmount: 100e6, maxSpreadBps: 10_000 });
+    state.risk.riskMetrics.lcr = 0.6;
+    expect(quote()).toMatchObject({
+      status: 'failed-demand', executedAmount: 0,
+      fundingMarketAssessment: { status: 'closed', capacityMultiplier: 0, hardCapacity: 0 },
+    });
+    state.risk.riskMetrics.lcr = 1.3;
+    expect(quote().executedAmount).toBeGreaterThan(0);
+  });
+
   it('makes AT1 access worse when observable issuer fundamentals deteriorate', () => {
     const healthy = cloneBankState(initialState);
     const stressed = cloneBankState(initialState);

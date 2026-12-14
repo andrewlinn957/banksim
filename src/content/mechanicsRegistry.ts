@@ -347,7 +347,9 @@ export const buildMechanicsRegistry = (ctx: MechanicsDisplayContext): MechanicEn
     driverSummary: [
       'For CET1 equity, the price is the share price less the clearing discount; the issue increases the number of shares. Fees reduce net proceeds.',
       'AT1 is priced against the long-term risk-free benchmark; Tier 2 and senior debt use the relevant gilt yield plus the clearing spread.',
-      'The market assesses capacity and the new issue concession. Weak credit conditions or funding confidence can reduce demand and raise funding costs.',
+      'Investors consider capital, liquidity, earnings, asset quality and funding conditions. If the market closes for an issue, offering a higher spread cannot restore demand.',
+      'Investor demand for AT1 starts falling when outstanding AT1 exceeds 15% of CET1. The market closes at 65%. For Tier 2, demand starts falling above 25% of Tier 1 and the market closes at 100%.',
+      'Successful issues during the last 12 monthly closes reduce demand. Issues of the same instrument carry the most weight. This penalty eases as earlier issues leave the window.',
       'If the clearing discount or spread exceeds your limit, the issue fails on price. Insufficient demand can cause a partial or failed issue; selected debt tenors must also be available.',
       'The quote is indicative. Queue the ticket and inspect the latest execution receipt after the close for actual proceeds, terms, fees and status.',
     ],

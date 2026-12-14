@@ -57,13 +57,13 @@ const originalEquityMarketCap = (state: BankState): number => {
 const recentIssuanceRatio = (state: BankState, instrument: CapitalMarketsOrder['instrument'], reference: number): number => {
   const currentStep = state.time.step;
   const recent = (state.capitalMarkets?.transactions ?? []).filter(
-    tx => currentStep - tx.step >= 0 && currentStep - tx.step < 12
+    tx => currentStep - tx.step >= 0 && currentStep - tx.step <= 12
   );
   const weighted = recent.reduce(
     (sum, tx) => sum + tx.executedAmount * (tx.instrument === instrument ? 1 : 0.4),
     0
   );
-  return clamp(safeRatio(weighted, reference), 0, 2);
+  return Math.max(0, safeRatio(weighted, reference));
 };
 
 const normaliseTenor = (
@@ -255,6 +255,9 @@ export const buildCapitalMarketsBook = (
       maxSpreadBps: order.maxSpreadBps,
       requestedTenorMonths: tenorMonths,
       recentIssuanceRatio: recentRatio,
+      subordinatedDebt: order.instrument === 'at1' || order.instrument === 'tier2'
+        ? { instrument: order.instrument, outstanding: state.financial.capital[order.instrument] ?? 0 }
+        : undefined,
       remainingIssuerCapacity,
       couponSkipMonths: order.instrument === 'at1'
         ? skippedCouponMonths
@@ -275,7 +278,7 @@ export const buildCapitalMarketsBook = (
     demandAmount = fundingMarketAssessment.demandAtPrice;
     clearingSpreadBps = fundingMarketAssessment.clearingSpreadBps;
     marketReferenceRate = benchmarkRate(state, definition, tenorMonths);
-    failedPrice =
+    failedPrice = fundingMarketAssessment.status !== 'closed' &&
       order.maxSpreadBps !== undefined &&
       order.maxSpreadBps + 1e-9 < fundingMarketAssessment.fairSpreadBps;
     failedDemand = !fundingMarketAssessment.tenorAvailable || fundingMarketAssessment.hardCapacity <= 1e-6;

@@ -73,6 +73,22 @@ describe('capital-markets transaction ticket', () => {
     expect(markup).toContain('all-in yield');
   });
 
+  it('explains outstanding AT1 pressure and suppresses indicative yields when the market closes', () => {
+    const bank = structuredClone(initialState);
+    bank.financial.capital.at1 = 2 * bank.financial.capital.cet1;
+    const state = form({ capitalMarketsInstrument: 'at1', capitalMarketsTargetAmount: '100m' });
+    const quote = buildPlayerCapitalMarketsQuote(bank, baseConfig, {
+      instrument: 'at1', targetAmount: 100e6, maxSpreadBps: 4000,
+    });
+    const markup = renderToStaticMarkup(
+      <ActionsPanel department="Capital" state={state} onChange={() => {}} capitalMarketsQuote={quote} />,
+    );
+    expect(markup).toContain('Market closed for this issue');
+    expect(markup).toContain('Outstanding AT1 relative to CET1');
+    expect(markup).not.toContain('Expected all-in yield');
+    expect(quote).not.toHaveProperty('fundingMarketAssessment');
+  });
+
   it('uses shared form side effects when a rendered GUI selector changes', () => {
     const state = form({ capitalMarketsTenorMonths: '84', giltTradeDirection: 'buy', giltTradeAmount: '10m' });
     const markup = renderToStaticMarkup(<ActionsPanel department="Treasury" state={state} onChange={() => {}}/>);

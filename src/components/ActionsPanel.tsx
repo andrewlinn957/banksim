@@ -194,7 +194,7 @@ const CapitalMarketsTicket = ({state,onChange,disabled,errors,quote,allowedInstr
       <dl className="deal-flow"><div><dt>Requested</dt><dd>{quote.targetAmount}</dd></div><div><dt>Expected fill</dt><dd>{quote.executedAmount}</dd></div><div><dt>Net proceeds</dt><dd>{quote.netProceeds}</dd></div></dl>
       <div className="book-coverage"><span>Investor demand {quote.demandAmount}</span><strong>{quote.coverageRatio}× coverage</strong><progress aria-label="Investor demand coverage" max="2" value={Math.min(2,Number(quote.coverageRatio))}/></div>
       <dl className="deal-details">
-        {isDiscountPriced?<><div><dt>Clearing discount</dt><dd>{quote.clearingDiscount}</dd></div><div><dt>Expected issue price</dt><dd>{quote.issuePrice}</dd></div><div><dt>Ownership dilution</dt><dd>{quote.ownershipDilution}</dd></div></>:<><div><dt>Clearing spread</dt><dd>{quote.clearingSpreadBps}</dd></div>{quote.allInYield!==undefined&&<><div><dt>Expected all-in yield</dt><dd>{quote.allInYield}</dd></div><div><dt>Annual coupon cost</dt><dd>{quote.annualCouponCost}</dd></div></>}</>}
+        {isDiscountPriced?<><div><dt>Clearing discount</dt><dd>{quote.clearingDiscount}</dd></div><div><dt>Expected issue price</dt><dd>{quote.issuePrice}</dd></div><div><dt>Ownership dilution</dt><dd>{quote.ownershipDilution}</dd></div></>:<><div><dt>Clearing spread</dt><dd>{quote.clearingSpreadBps ?? 'Unavailable'}</dd></div>{quote.allInYield!==undefined&&<><div><dt>Expected all-in yield</dt><dd>{quote.allInYield}</dd></div><div><dt>Annual coupon cost</dt><dd>{quote.annualCouponCost}</dd></div></>}</>}
         <div><dt>Fees</dt><dd>{quote.fees}</dd></div>
         {quote.equityPostIssueRoe!==undefined&&<div><dt>Post-raise ROE proxy</dt><dd>{quote.equityPostIssueRoe}</dd></div>}
         {quote.equityPostIssueDps!==undefined&&<div><dt>Expected dividend/share</dt><dd>{quote.equityPostIssueDps}</dd></div>}
@@ -203,6 +203,7 @@ const CapitalMarketsTicket = ({state,onChange,disabled,errors,quote,allowedInstr
         {quote.equityReturnDemandFactor!==undefined&&<div><dt>Investor demand factor</dt><dd>{quote.equityReturnDemandFactor}</dd></div>}
       </dl>
       {quote.equityPostIssueRoe!==undefined&&<small>ROE estimate assumes proceeds earn the cash reserve rate.</small>}
+      {quote.subordinatedDebtNotice && <small>{quote.subordinatedDebtNotice}</small>}
       {quote.recentIssuanceNotice&&<small>Recent issuance reduces capacity and worsens terms.</small>}
     </div>}
     {receipt&&<details className="transaction-receipt"><summary>Last execution · {receipt.label} · {receipt.statusLabel}</summary><dl className="deal-details"><div><dt>Date</dt><dd>{receipt.date}</dd></div><div><dt>Executed</dt><dd>{receipt.executedAmount}</dd></div><div><dt>Net proceeds</dt><dd>{receipt.netProceeds}</dd></div><div><dt>Fees</dt><dd>{receipt.fees}</dd></div></dl></details>}

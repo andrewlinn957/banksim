@@ -7,6 +7,7 @@ export type FundingMarketDriverKey =
   | 'fundingStructure'
   | 'assetQuality'
   | 'earnings'
+  | 'subordinatedDebt'
   | 'recentIssuance'
   | 'couponReliability'
   | 'instrument'
@@ -55,6 +56,8 @@ export interface FundingMarketModel {
   couponSkipMonths?: number;
   maxSpreadBps?: number;
   requestedTenorMonths?: number;
+  /** Outstanding principal before the new issue, measured against referenceAmount. */
+  subordinatedDebt?: { instrument: 'at1' | 'tier2'; outstanding: number };
   recentIssuanceRatio: number;
   fundamentals: FundingMarketFundamentals;
   instrument: FundingMarketInstrumentTerms;
