@@ -1894,3 +1894,16 @@ summary { cursor:pointer; }
   .competitor-rates dd { font-size:14px; }
 }
 @media(max-width:370px) { .compact-clock .clock-date { width:100%; } .department-building { grid-template-columns:90px minmax(0,1fr); } }
+
+.leaderboard-link { text-decoration: none; }
+.leaderboard-page { width: 100%; min-width: 0; padding-block: 1rem; }
+.leaderboard-page h1 { margin: 0 0 1rem; }
+.leaderboard-page label { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.leaderboard-scroll { overflow-x: auto; margin-block: 1rem; }
+.leaderboard-table { width: 100%; border-collapse: collapse; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.leaderboard-table th, .leaderboard-table td { padding: .5rem; border-bottom: 1px solid currentColor; text-align: right; }
+.leaderboard-table :is(th,td):nth-child(2) { text-align: left; }
+.leaderboard-sort { border: 0; background: transparent; padding: 4px; color: inherit; font: inherit; cursor: pointer; }
+.leaderboard-sort:hover, .leaderboard-sort:focus-visible { background: var(--bg-2); }
+.leaderboard-table th[aria-sort] .leaderboard-sort { box-shadow: inset 0 -2px var(--accent); }
+.leaderboard-table .leaderboard-status { text-align: left; }
