@@ -112,6 +112,9 @@ const App = ({ initialSession, onRestore }: { initialSession?: LoadedBrowserSess
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
   }, []);
+  useEffect(() => {
+    if (showLeaderboard && clockRunning) clock.pause();
+  }, [showLeaderboard, clockRunning, clock.pause]);
   const leaveLeaderboard = () => {
     if (!leaderboardHash()) return;
     window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);

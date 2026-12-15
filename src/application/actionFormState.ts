@@ -1,4 +1,4 @@
-import type { ActionFormState } from './playerControls';
+import { ILTR_DEFAULTS, type ActionFormState } from './playerControls';
 import { BankState } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
 import { AssetProductType, LiabilityProductType } from '../domain/enums';
@@ -47,6 +47,7 @@ export const createActionFormState = (state: BankState, config: SimulationConfig
   giltDurationYears: String(state.behaviour.treasuryPolicy?.giltDurationYears ?? 5),
   boeFacility: 'none',
   boeFundingAmount: '',
+  ...ILTR_DEFAULTS,
   hedgeDirection: 'none',
   hedgeNotional: '',
   hedgeFixedRate: '',
@@ -64,6 +65,7 @@ export const clearOneOffTransactions = (state: ActionFormState): ActionFormState
   capitalMarketsTenorMonths: '60',
   boeFacility: 'none',
   boeFundingAmount: '',
+  ...ILTR_DEFAULTS,
   hedgeDirection: 'none',
   hedgeNotional: '',
 });
@@ -79,7 +81,7 @@ export const clearTransactionDraft = (
     case 'giltTrade':
       return { ...state, giltTradeDirection: 'none', giltTradeAmount: '' };
     case 'boeFunding':
-      return { ...state, boeFacility: 'none', boeFundingAmount: '' };
+      return { ...state, boeFacility: 'none', boeFundingAmount: '', ...ILTR_DEFAULTS };
     case 'hedge':
       return { ...state, hedgeDirection: 'none', hedgeNotional: '', hedgeFixedRate: '' };
   }

@@ -1,5 +1,6 @@
 import type { BankState } from '../domain/bankState';
 import './DecisionControls.css';
+import { IltrMarket } from './IltrMarket';
 import { Department } from '../game/departments';
 import type { CapitalMarketsInstrument } from '../domain/capitalMarkets';
 import { buildLatestCapitalMarketsReceipt, type PlayerCapitalMarketsQuote } from '../presentation/quotes';
@@ -11,6 +12,7 @@ import {
   capitalMarketsInstrumentsForArea,
   choicesForFormField,
   FORM_FIELDS_BY_DEPARTMENT,
+  iltrRows,
   updateActionFormFields,
   type ActionFormField,
   type ActionFormState,
@@ -38,6 +40,7 @@ interface Props {
   capitalMarketsQuote?: PlayerCapitalMarketsQuote;
   maxGiltSaleAmount?: number;
   maxBoeFundingAmount?: number;
+  collateralAfterHaircut?: number;
   queuedTransactions?: QueuedTransactionSummary[];
   onQueueTransaction?: (kind: TransactionKind) => void;
   onCancelQueuedTransaction?: (id: number) => void;
@@ -130,8 +133,8 @@ const moneyMillions=(value:number)=>`£${(value/1e6).toFixed(2)}m`;
 // The ticket parser accepts comma-separated pounds. Avoid rounding a limit up
 // to the next £100k or £10m when converting it to an editable amount.
 const editableMoney = (amount: number): string => Math.floor(Math.max(0, amount)).toLocaleString('en-GB');
-const MoneyField = ({label,hint,field,state,update,disabled,error,placeholder,maxAmount}:{label:string;hint:string;field:keyof ActionFormState;state:ActionFormState;update:(key:keyof ActionFormState,value:string)=>void;disabled?:boolean;error?:string;placeholder?:string;maxAmount?:number}) => {
-  const capacityHint=maxAmount!==undefined&&Number.isFinite(maxAmount)?`${hint} Maximum executable now: £${editableMoney(maxAmount)}.`:hint;
+const MoneyField = ({label,hint,field,state,update,disabled,error,placeholder,maxAmount,limitLabel="Maximum executable now"}:{label:string;hint:string;field:keyof ActionFormState;state:ActionFormState;update:(key:keyof ActionFormState,value:string)=>void;disabled?:boolean;error?:string;placeholder?:string;maxAmount?:number;limitLabel?:string}) => {
+  const capacityHint=maxAmount!==undefined&&Number.isFinite(maxAmount)?`${hint} ${limitLabel}: £${editableMoney(maxAmount)}.`:hint;
   return <label className="field">
     <strong>{label}</strong>
     <div className="money-input-row"><input inputMode="decimal" value={state[field]} disabled={disabled} aria-invalid={!!error} onChange={e=>update(field,e.target.value)} onBlur={()=>{if(maxAmount===undefined)return;const parsed=parseMoneyInput(state[field]);if(parsed.value!==undefined&&parsed.value>maxAmount)update(field,editableMoney(Math.max(0,maxAmount)));}} placeholder={placeholder}/>{maxAmount!==undefined&&maxAmount>=1&&!disabled&&<button type="button" className="button ghost" onClick={()=>update(field,editableMoney(maxAmount))}>Max</button>}</div>
@@ -145,6 +148,8 @@ const FIELD_LABELS: Partial<Record<keyof ActionFormState,string>> = {
   mortgageRate:'Mortgage new rate', consumerLoanRate:'Personal-credit new rate', corporateLoanRate:'SME/business new rate',
   mortgageUnderwritingTightness:'Mortgage selectivity', consumerUnderwritingTightness:'Personal-credit selectivity', corporateUnderwritingTightness:'SME/business selectivity',
   capitalMarketsTargetAmount:'Capital-markets target amount', capitalMarketsMaxDiscount:'Maximum equity discount', capitalMarketsMaxSpreadBps:'Maximum spread',
+  iltrSpreadBps:'Bid 1 spread', iltrSpreadBps2:'Bid 2 spread', iltrSpreadBps3:'Bid 3 spread',
+  iltrAmount2:'Bid 2 amount', iltrAmount3:'Bid 3 amount', iltrStrategy:'ILTR execution',
   boeFundingAmount:'BoE drawing amount', hedgeNotional:'Swap notional', hedgeFixedRate:'Swap fixed rate', dividendPayoutRatio:'Profit payout',
   giltTradeAmount:'Gilt trade amount',
 };
@@ -194,7 +199,7 @@ const CapitalMarketsTicket = ({state,onChange,disabled,errors,quote,allowedInstr
       <dl className="deal-flow"><div><dt>Requested</dt><dd>{quote.targetAmount}</dd></div><div><dt>Expected fill</dt><dd>{quote.executedAmount}</dd></div><div><dt>Net proceeds</dt><dd>{quote.netProceeds}</dd></div></dl>
       <div className="book-coverage"><span>Investor demand {quote.demandAmount}</span><strong>{quote.coverageRatio}× coverage</strong><progress aria-label="Investor demand coverage" max="2" value={Math.min(2,Number(quote.coverageRatio))}/></div>
       <dl className="deal-details">
-        {isDiscountPriced?<><div><dt>Clearing discount</dt><dd>{quote.clearingDiscount}</dd></div><div><dt>Expected issue price</dt><dd>{quote.issuePrice}</dd></div><div><dt>Ownership dilution</dt><dd>{quote.ownershipDilution}</dd></div></>:<><div><dt>Clearing spread</dt><dd>{quote.clearingSpreadBps}</dd></div>{quote.allInYield!==undefined&&<><div><dt>Expected all-in yield</dt><dd>{quote.allInYield}</dd></div><div><dt>Annual coupon cost</dt><dd>{quote.annualCouponCost}</dd></div></>}</>}
+        {isDiscountPriced?<><div><dt>Clearing discount</dt><dd>{quote.clearingDiscount}</dd></div><div><dt>Expected issue price</dt><dd>{quote.issuePrice}</dd></div><div><dt>Ownership dilution</dt><dd>{quote.ownershipDilution}</dd></div></>:<><div><dt>Clearing spread</dt><dd>{quote.clearingSpreadBps ?? 'Unavailable'}</dd></div>{quote.allInYield!==undefined&&<><div><dt>Expected all-in yield</dt><dd>{quote.allInYield}</dd></div><div><dt>Annual coupon cost</dt><dd>{quote.annualCouponCost}</dd></div></>}</>}
         <div><dt>Fees</dt><dd>{quote.fees}</dd></div>
         {quote.equityPostIssueRoe!==undefined&&<div><dt>Post-raise ROE proxy</dt><dd>{quote.equityPostIssueRoe}</dd></div>}
         {quote.equityPostIssueDps!==undefined&&<div><dt>Expected dividend/share</dt><dd>{quote.equityPostIssueDps}</dd></div>}
@@ -203,6 +208,7 @@ const CapitalMarketsTicket = ({state,onChange,disabled,errors,quote,allowedInstr
         {quote.equityReturnDemandFactor!==undefined&&<div><dt>Investor demand factor</dt><dd>{quote.equityReturnDemandFactor}</dd></div>}
       </dl>
       {quote.equityPostIssueRoe!==undefined&&<small>ROE estimate assumes proceeds earn the cash reserve rate.</small>}
+      {quote.subordinatedDebtNotice && <small>{quote.subordinatedDebtNotice}</small>}
       {quote.recentIssuanceNotice&&<small>Recent issuance reduces capacity and worsens terms.</small>}
     </div>}
     {receipt&&<details className="transaction-receipt"><summary>Last execution · {receipt.label} · {receipt.statusLabel}</summary><dl className="deal-details"><div><dt>Date</dt><dd>{receipt.date}</dd></div><div><dt>Executed</dt><dd>{receipt.executedAmount}</dd></div><div><dt>Net proceeds</dt><dd>{receipt.netProceeds}</dd></div><div><dt>Fees</dt><dd>{receipt.fees}</dd></div></dl></details>}
@@ -211,7 +217,69 @@ const CapitalMarketsTicket = ({state,onChange,disabled,errors,quote,allowedInstr
   </section>;
 };
 
-export default function ActionsPanel({department,bankState,state,onChange,disabled,errors,hasValidationErrors,giltQuotedYield,capitalMarketsQuote,maxGiltSaleAmount,maxBoeFundingAmount,queuedTransactions=[],onQueueTransaction=()=>{},onCancelQueuedTransaction=()=>{}}:Props) {
+
+function BoeTicket({ state, bankState, disabled, errors, maxBoeFundingAmount, collateralAfterHaircut, onChange, queued, queue }:
+  Pick<Props, 'state'|'bankState'|'disabled'|'errors'|'maxBoeFundingAmount'|'collateralAfterHaircut'|'onChange'> & { queued: boolean; queue: () => void }) {
+  const update = (key: ActionFormField, value: string) => onChange(updateActionFormFields(state, { [key]: value }));
+  const locked = disabled || queued;
+  const iltr = state.boeFacility === 'ILTR';
+  const active = state.boeFacility !== 'none';
+  const amounts = iltrRows.map(([field]) => parseMoneyInput(state[field] ?? '').value ?? 0);
+  const target = iltr ? amounts.reduce((sum, amount) => sum + amount, 0) : amounts[0];
+  const limit = iltr && maxBoeFundingAmount !== undefined
+    ? Math.floor(maxBoeFundingAmount / 1e6) * 1e6 : maxBoeFundingAmount;
+  const over = limit !== undefined && target > limit;
+  const invalid = Object.entries(errors ?? {}).some(([key, value]) =>
+    value && (key.startsWith('boe') || (iltr && key.startsWith('iltr'))));
+  return <details className="department-advanced policy-disclosure">
+    <summary>Central-bank funding</summary>
+    {bankState && <IltrMarket bank={bankState}/>}
+    <div className="policy-fields">
+      <label className="field"><strong>Bank of England facility</strong>
+        <select value={state.boeFacility} disabled={locked} onChange={e => update('boeFacility', e.target.value)}>
+          <option value="none">Select a facility</option>
+          {choicesForFormField('boeFacility').map(value => <option value={String(value)} key={value}>{choiceLabel('boeFacility', value)}</option>)}
+        </select>
+      </label>
+      {iltr ? <>
+        <label className="field"><strong>ILTR execution</strong>
+          <select disabled={locked} value={state.iltrStrategy} onChange={e => update('iltrStrategy', e.target.value)}>
+            <option value="even">Even · spread bids across weeks</option>
+            <option value="frontLoaded">Front-loaded · bid early</option>
+            <option value="refinance">Refinance · target maturities</option>
+          </select>
+          {errors?.iltrStrategy && <span role="alert">{errors.iltrStrategy}</span>}
+        </label>
+        {collateralAfterHaircut !== undefined && <small>Available after haircut today <strong>{moneyMillions(collateralAfterHaircut)}</strong>. The monthly limit also accounts for maturing loans and borrowing headroom. Each auction requires collateral at settlement.</small>}
+        <small>Bid in £1m steps against Level A gilts. Each row adds to your monthly target. Enter whole spreads of 3–1,000bp over Bank Rate. Winning bids pay the weekly clearing spread for six months.</small>
+        {iltrRows.map(([amount, spread], index) => {
+          const bps = Number(state[spread]);
+          const rate = bankState && Number.isInteger(bps) && bps >= 3 && bps <= 1000
+            ? `At today's Bank Rate, up to ${formatPct(bankState.market.baseRate + bps / 10000)}` : '';
+          return <div className="iltr-bids" key={amount}>
+            <MoneyField field={amount} label={`Bid ${index+1} amount (£)`} hint="" state={state} update={update}
+              disabled={locked} error={errors?.[amount]} placeholder={index ? 'Optional' : 'e.g. 250m'}
+              maxAmount={index === 0 && limit !== undefined ? Math.max(0, limit - amounts[1] - amounts[2]) : undefined}
+              limitLabel="Maximum bid"/>
+            <Field field={spread} label={`Bid ${index+1} max spread (bp)`} hint={rate} state={state} update={update}
+              disabled={locked} error={errors?.[spread]}/>
+          </div>;
+        })}
+        <div>Monthly target <strong>{moneyMillions(target)}</strong>{limit !== undefined && <> · limit {moneyMillions(limit)}</>}. Bids may fill partially or fail.</div>
+      </> : <MoneyField field="boeFundingAmount" label="BoE drawing (£)" hint="" state={state} update={update}
+        disabled={locked || !active} error={errors?.boeFundingAmount} placeholder="e.g. 250m" maxAmount={active ? limit : undefined}/>}
+    </div>
+    {over && <p role="alert">Reduce the total to the available funding limit.</p>}
+    {active && <>
+      <p className="order-status">Draft · not queued</p>
+      <button type="button" className="button primary" disabled={locked || target <= 0 || invalid || over} onClick={queue}>Queue transaction</button>
+      <button type="button" className="button ghost" disabled={disabled} onClick={() => update('boeFacility', 'none')}>Discard draft</button>
+    </>}
+    {queued && <p className="order-status">A Bank of England order is already queued for the next close.</p>}
+  </details>;
+}
+
+export default function ActionsPanel({department,bankState,state,onChange,disabled,errors,hasValidationErrors,giltQuotedYield,capitalMarketsQuote,maxGiltSaleAmount,maxBoeFundingAmount,collateralAfterHaircut,queuedTransactions=[],onQueueTransaction=()=>{},onCancelQueuedTransaction=()=>{}}:Props) {
   const update=(key:keyof ActionFormState,value:string)=>onChange(updateActionFormFields(state,{[key]:value}));
   const localFields=FORM_FIELDS_BY_DEPARTMENT[department];
   const firstError = Object.entries(errors ?? {}).find(([field,message]) => !!message&&localFields.includes(field as keyof ActionFormState)) as [keyof ActionFormState,string] | undefined;
@@ -220,7 +288,6 @@ export default function ActionsPanel({department,bankState,state,onChange,disabl
   const capitalInstruments=capitalMarketsInstrumentsForArea('Capital');
   const localCapitalQueued=department==='Capital'?capitalInstruments.includes(state.capitalMarketsInstrument as CapitalMarketsInstrument):treasuryCapitalInstruments.includes(state.capitalMarketsInstrument as CapitalMarketsInstrument);
   const setGiltDirection=(value:ActionFormState['giltTradeDirection'])=>onChange(updateActionFormFields(state,{giltTradeDirection:value}));
-  const setBoeFacility=(value:ActionFormState['boeFacility'])=>onChange(updateActionFormFields(state,{boeFacility:value}));
   const setHedgeDirection=(value:ActionFormState['hedgeDirection'])=>onChange(updateActionFormFields(state,{hedgeDirection:value}));
   const transactionAlreadyQueued=(kind:TransactionKind)=>queuedTransactions.some(transaction=>transaction.kind===kind);
 
@@ -277,7 +344,8 @@ export default function ActionsPanel({department,bankState,state,onChange,disabl
       {state.giltTradeDirection!=='none'&&<p className="order-status">Draft · not queued</p>}
       {state.giltTradeDirection!=='none'&&<><button type="button" className="button primary" disabled={disabled||transactionAlreadyQueued('giltTrade')||(parseMoneyInput(state.giltTradeAmount).value??0)<=0||!!errors?.giltTradeAmount} onClick={()=>onQueueTransaction('giltTrade')}>Queue transaction</button><button type="button" className="button ghost" disabled={disabled} onClick={()=>setGiltDirection('none')}>Discard draft</button></>}{transactionAlreadyQueued('giltTrade')&&<p className="order-status">A gilt transaction is already queued for the next close.</p>}
 
-      <details className="department-advanced policy-disclosure"><summary>Central-bank funding</summary><div className="policy-fields"><label className="field"><strong>Bank of England facility</strong><select value={state.boeFacility} disabled={disabled||transactionAlreadyQueued('boeFunding')} onChange={e=>setBoeFacility(e.target.value as ActionFormState['boeFacility'])}><option value="none">Select a facility</option>{choicesForFormField('boeFacility').map(value=><option value={String(value)} key={value}>{choiceLabel('boeFacility',value)}</option>)}</select></label><MoneyField field="boeFundingAmount" label="BoE drawing (£)" hint="" state={state} update={update} disabled={disabled||transactionAlreadyQueued('boeFunding')||state.boeFacility==='none'} error={errors?.boeFundingAmount} placeholder="e.g. 250m" maxAmount={state.boeFacility==='none'?undefined:maxBoeFundingAmount}/></div>{state.boeFacility!=='none'&&<p className="order-status">Draft · not queued</p>}{state.boeFacility!=='none'&&<><button type="button" className="button primary" disabled={disabled||transactionAlreadyQueued('boeFunding')||(parseMoneyInput(state.boeFundingAmount).value??0)<=0||!!errors?.boeFundingAmount} onClick={()=>onQueueTransaction('boeFunding')}>Queue transaction</button><button type="button" className="button ghost" disabled={disabled} onClick={()=>setBoeFacility('none')}>Discard draft</button></>}{transactionAlreadyQueued('boeFunding')&&<p className="order-status">A Bank of England drawing is already queued for the next close.</p>}</details>
+      <BoeTicket state={state} bankState={bankState} onChange={onChange} errors={errors} disabled={disabled}
+        maxBoeFundingAmount={maxBoeFundingAmount} collateralAfterHaircut={collateralAfterHaircut} queued={transactionAlreadyQueued('boeFunding')} queue={()=>onQueueTransaction('boeFunding')}/>
       <details className="department-advanced policy-disclosure"><summary>Interest-rate hedging</summary><label className="field"><strong>Swap direction</strong><select value={state.hedgeDirection} disabled={disabled||transactionAlreadyQueued('hedge')} onChange={e=>setHedgeDirection(e.target.value as ActionFormState['hedgeDirection'])}><option value="none">Select a swap direction</option>{choicesForFormField('hedgeDirection').map(value=><option value={String(value)} key={value}>{choiceLabel('hedgeDirection',value)}</option>)}</select></label><div className="policy-fields"><MoneyField field="hedgeNotional" label="Swap notional (£)" hint="" state={state} update={update} disabled={disabled||transactionAlreadyQueued('hedge')||state.hedgeDirection==='none'} error={errors?.hedgeNotional}/><label className="field"><strong>Swap term</strong><select value={state.hedgeMaturityMonths} disabled={disabled||transactionAlreadyQueued('hedge')||state.hedgeDirection==='none'} onChange={e=>update('hedgeMaturityMonths',e.target.value)}>{choicesForFormField('hedgeMaturityMonths').map(value=><option value={String(value)} key={value}>{choiceLabel('hedgeMaturityMonths',value)}</option>)}</select></label></div>{state.hedgeDirection!=='none'&&<p className="order-status">Draft · not queued</p>}{state.hedgeDirection!=='none'&&<><button type="button" className="button primary" disabled={disabled||transactionAlreadyQueued('hedge')||(parseMoneyInput(state.hedgeNotional).value??0)<=0||!!errors?.hedgeNotional||!!errors?.hedgeFixedRate} onClick={()=>onQueueTransaction('hedge')}>Queue transaction</button><button type="button" className="button ghost" disabled={disabled} onClick={()=>setHedgeDirection('none')}>Discard draft</button></>}{transactionAlreadyQueued('hedge')&&<p className="order-status">A hedge is already queued for the next close.</p>}</details>
     </>}
 

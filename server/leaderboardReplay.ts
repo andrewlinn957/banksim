@@ -9,13 +9,13 @@ import { queuePlayerSessionTransaction } from '../src/application/playerSessionC
 import { REPLAY_ENGINE_VERSION } from '../src/application/replaySavePrototype';
 import { canonicalBankStateHash } from '../src/application/sessionCodec';
 import { LEADERBOARD_MONTH_LIMIT, type RankedRun, type LeaderboardEntry } from '../src/application/leaderboard';
-import type { ActionFormState } from '../src/application/playerControls';
+import { isDeepStrictEqual } from 'node:util';
+import { iltrRows, ILTR_DEFAULTS, type ActionFormState } from '../src/application/playerControls';
 import type { PlayerTransactionKind } from '../src/application/playerTransactions';
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const demand: (v: unknown) => asserts v = v => { if (!v) throw new Error('Invalid leaderboard replay'); };
 const knownKeys = (obj: Record<string, unknown>, keys: readonly string[]) => Object.keys(obj).every(k => keys.includes(k));
-const canonicalTicket = (v: Record<string, unknown>) => JSON.stringify(v, Object.keys(v).sort());
 const scalar = (v: unknown) => {
   demand(typeof v === 'number' && Number.isFinite(v));
   return String(v);
@@ -51,6 +51,17 @@ function verifiedQueue(session: PlayerSessionState, proposed: unknown[]) {
         kind = 'boeFunding';
         demand(a.facility === 'STR' || a.facility === 'ILTR');
         patch = { boeFacility: a.facility, boeFundingAmount: scalar(a.amount) };
+        if (a.facility === 'ILTR') {
+          demand(Array.isArray(a.bids) && a.bids.length >= 1 && a.bids.length <= iltrRows.length);
+          demand(a.strategy === 'even' || a.strategy === 'frontLoaded' || a.strategy === 'refinance');
+          patch = { ...ILTR_DEFAULTS, boeFacility: 'ILTR', iltrStrategy: a.strategy };
+          for (const [index, bid] of a.bids.entries()) {
+            demand(object(bid));
+            const [amount, spread] = iltrRows[index];
+            patch[amount] = scalar(bid.amount);
+            patch[spread] = scalar(bid.spreadBps);
+          }
+        }
         break;
       case 'enterHedge':
         kind = 'hedge';
@@ -63,7 +74,7 @@ function verifiedQueue(session: PlayerSessionState, proposed: unknown[]) {
     demand(next.accepted);
     // Compare canonical JSON (object ordering and omitted optional fields don't matter).
     const rebuilt = JSON.parse(JSON.stringify(next.session.queuedTransactions.at(-1)!.action));
-    demand(canonicalTicket(rebuilt) === canonicalTicket(a));
+    demand(isDeepStrictEqual(rebuilt, a));
     scratch = next.session;
   }
   return scratch.queuedTransactions;

@@ -109,6 +109,7 @@ export function FinishRunDialog({session, journal, cause, restart, onEnd, onClos
     </> : <form onSubmit={e=>{e.preventDefault(); void submit();}}>
       {restart && <p>Starting again replaces the browser autosave. Existing save codes still work.</p>}
       {journal && <>
+        <p>Submitting sends your monthly decisions to the verifier for replay. Your alias and results will be public.</p>
         <p>{identity ? <>Posting as <strong>{identity.name}</strong>.</> : 'BankSim assigns you a username when you submit your first run.'}</p>
         <details><summary>Use an existing player key</summary>
           <label>Player key<input type="password" value={key} onChange={e=>setKey(e.target.value)} maxLength={48} autoComplete="off" disabled={busy}/></label>

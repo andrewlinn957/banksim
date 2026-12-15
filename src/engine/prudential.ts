@@ -1,7 +1,9 @@
+import { boeProduct, levelACollateral } from './boeCollateral';
+import { advanceDateByMonths } from './simulationStatements';
 import { simulationMath } from './portableMath';
-import { BankState } from '../domain/bankState';
+import { BankState, ContractualMaturityBucket } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
-import { AssetProductType, BalanceSheetSide, LiabilityProductType, MaturityBucket, ProductType } from '../domain/enums';
+import { BalanceSheetSide, MaturityBucket, ProductType } from '../domain/enums';
 import { hasCapability } from '../products/capabilities';
 import { getLiquidityRule } from '../products/regulatory';
 import {
@@ -50,6 +52,17 @@ const fallbackMonthsForBucket = (bucket: MaturityBucket): number | null => {
     case MaturityBucket.Perpetual: return 120;
     default: return null;
   }
+};
+
+// Months until a close round up. NSFR instead counts complete calendar months
+// remaining, for both the liability and the corresponding asset encumbrance.
+const residualMonths = (bucket: ContractualMaturityBucket) => {
+  if (bucket.daysToMaturity === undefined || !bucket.maturityDate) return bucket.monthsToMaturity;
+  const maturity = new Date(bucket.maturityDate);
+  const asOf = new Date(maturity.getTime() - bucket.daysToMaturity * 86_400_000);
+  const months = 12 * (maturity.getUTCFullYear() - asOf.getUTCFullYear()) +
+    maturity.getUTCMonth() - asOf.getUTCMonth();
+  return Math.max(0, advanceDateByMonths(asOf, months) > maturity ? months - 1 : months);
 };
 
 const asfContribution = (
@@ -237,7 +250,7 @@ export const prudentialLiquidityLines = (s: BankState, c: SimulationConfig) => {
         const buckets = s.fundingLadders?.[p];
         if (rule.fundingMaturityTreatment === 'retailTerm' && buckets?.length) {
           asfContributions = buckets.flatMap(f =>
-            retailAsfContributions(s, Math.max(0, f.notional), i.label, f.monthsToMaturity)
+            retailAsfContributions(s, Math.max(0, f.notional), i.label, residualMonths(f))
           );
         } else {
           asfContributions = retailAsfContributions(s, b, i.label, null);
@@ -247,7 +260,7 @@ export const prudentialLiquidityLines = (s: BankState, c: SimulationConfig) => {
         const buckets = s.fundingLadders?.[p];
         if (rule.fundingMaturityTreatment && buckets?.length) {
           asfContributions = buckets.map(f =>
-            asfContribution(category, Math.max(0, f.notional), i.label, f.monthsToMaturity)
+            asfContribution(category, Math.max(0, f.notional), i.label, residualMonths(f))
           );
         } else {
           const fallbackMaturity = rule.fundingMaturityTreatment ? fallbackMonthsForBucket(i.maturityBucket) : null;
@@ -327,7 +340,7 @@ export const prudentialLiquidityLines = (s: BankState, c: SimulationConfig) => {
     if (asset) {
       const enc = Math.min(b, Math.max(0, i.encumbrance?.encumberedAmount ?? 0));
       const months = i.encumbrance?.remainingMonths ?? 12;
-      const drawings = p === AssetProductType.Gilts ? s.fundingLadders[LiabilityProductType.BankOfEnglandFunding] : undefined;
+      const drawings = p === levelACollateral ? s.fundingLadders[boeProduct] : undefined;
       if (drawings?.length && enc > 0 && drawings.every(loan => loan.pledgedGilts !== undefined)) {
         // Split the book once, so the longest facility only affects its own pledge.
         let remaining = enc;
@@ -337,7 +350,7 @@ export const prudentialLiquidityLines = (s: BankState, c: SimulationConfig) => {
         const parts: NsfrContribution[] = [];
         for (const loan of drawings) {
           const pledge = Math.min(remaining, loan.pledgedGilts!);
-          if (pledge > 0) parts.push(...applyNsfrEncumbrance(split(pledge), 1, loan.monthsToMaturity));
+          if (pledge > 0) parts.push(...applyNsfrEncumbrance(split(pledge), 1, residualMonths(loan)));
           remaining -= pledge;
         }
         if (remaining > 0) parts.push(...applyNsfrEncumbrance(split(remaining), 1, months));

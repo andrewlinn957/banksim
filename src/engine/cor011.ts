@@ -1,5 +1,6 @@
+import { boeProduct, levelACollateral } from './boeCollateral';
 import { simulationMath } from './portableMath';
-import { BankState } from '../domain/bankState';
+import { BankState, ContractualMaturityBucket } from '../domain/bankState';
 import { SimulationConfig } from '../domain/config';
 import { BalanceSheetSide } from '../domain/enums';
 import type {
@@ -139,6 +140,10 @@ const derivativeTargetProduct = (state: BankState, net: number): ProductType => 
 const isDerivativeProduct = (productType: ProductType): boolean =>
   productType === A.DerivativeAssets || productType === L.DerivativeLiabilities;
 
+// The dated weekly ladder can straddle the 30-day horizon within one turn.
+const dueWithin30Days = (bucket: ContractualMaturityBucket) =>
+  bucket.daysToMaturity === undefined ? bucket.monthsToMaturity <= 1 : bucket.daysToMaturity <= 30;
+
 /**
  * BankSim adapter for one product. It translates simulation state into C73/C74
  * lines. The actual LCR arithmetic lives in lcrEngine.ts.
@@ -176,14 +181,14 @@ export const lcrCashFlowContributionsForProduct = (
   } else if (rule.outflow === 'retailTerm') {
     const buckets = state.fundingLadders?.[productType] ?? [];
     for (const bucket of buckets) {
-      if (bucket.monthsToMaturity > 1) continue;
+      if (!dueWithin30Days(bucket)) continue;
       outflows.push(...retailDepositOutflows(state, Math.max(0, bucket.notional), sourceLabel));
     }
   } else if (rule.outflow === 'debtSecurity') {
     const buckets = state.fundingLadders?.[productType] ?? [];
     if (buckets.length) {
       for (const bucket of buckets) {
-        if (bucket.monthsToMaturity > 1) continue;
+        if (!dueWithin30Days(bucket)) continue;
         const principal = Math.max(0, bucket.notional);
         const due = principal * (1 + Math.max(0, bucket.rate) / 12);
         outflows.push(outflowContribution('debtSecurity', due, sourceLabel));
@@ -194,7 +199,7 @@ export const lcrCashFlowContributionsForProduct = (
   } else if (rule.outflow === 'centralBankSecuredLevel1') {
     const buckets = state.fundingLadders?.[productType] ?? [];
     for (const bucket of buckets) {
-      if (bucket.monthsToMaturity > 1) continue;
+      if (!dueWithin30Days(bucket)) continue;
       outflows.push(
         outflowContribution('centralBankSecuredLevel1', Math.max(0, bucket.notional), sourceLabel)
       );
@@ -274,20 +279,20 @@ export const cor011NetOutflow = (
 ) => calculateLcrNetOutflow(totalOutflows, inflows);
 
 const shortTermBoeUnwind = (state: BankState) => {
-  const buckets = state.fundingLadders?.[L.BankOfEnglandFunding] ?? [];
+  const buckets = state.fundingLadders?.[boeProduct] ?? [];
   const totalNotional = buckets.reduce(
     (sum, bucket) => sum + Math.max(0, bucket.notional),
     0
   );
   const maturingNotional = buckets
-    .filter(bucket => bucket.monthsToMaturity <= 1)
+    .filter(dueWithin30Days)
     .reduce((sum, bucket) => sum + Math.max(0, bucket.notional), 0);
-  const gilt = state.financial.balanceSheet.items.find(item => item.productType === A.Gilts);
+  const gilt = state.financial.balanceSheet.items.find(item => item.productType === levelACollateral);
   const encumberedGilts = Math.max(0, gilt?.encumbrance?.encumberedAmount ?? 0);
   // Legacy snapshots recorded only an aggregate encumbrance.
   const collateralInflow = buckets.every(bucket => bucket.pledgedGilts !== undefined)
     ? Math.min(encumberedGilts, buckets.reduce((sum, bucket) =>
-      sum + (bucket.monthsToMaturity <= 1 ? bucket.pledgedGilts! : 0), 0))
+      sum + (dueWithin30Days(bucket) ? bucket.pledgedGilts! : 0), 0))
     : totalNotional > 0 ? encumberedGilts * Math.min(1, maturingNotional / totalNotional) : 0;
   return {
     securedCashOutflow: maturingNotional,

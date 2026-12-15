@@ -1,3 +1,4 @@
+import { ILTR_DEFAULTS } from '../application/playerControls';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactElement, ReactNode } from 'react';
@@ -11,7 +12,7 @@ const form = (overrides: Partial<ActionFormState> = {}): ActionFormState => ({
   retailCurrentAccountRate:'3%',termDepositRate:'4%',termDepositTenorMonths:'12',corporateDepositRate:'3%',
   mortgageRate:'5%',consumerLoanRate:'8%',corporateLoanRate:'6%',mortgageUnderwritingTightness:'0.2',consumerUnderwritingTightness:'0.3',corporateUnderwritingTightness:'0.2',
   mortgageMaxLtv:'0.85',mortgageFixedPeriodMonths:'24',capitalMarketsInstrument:'none',capitalMarketsTargetAmount:'',capitalMarketsMaxDiscount:'15%',capitalMarketsMaxSpreadBps:'1000',capitalMarketsTenorMonths:'60',
-  dividendPayoutRatio:'30%',at1CouponMode:'auto',giltTradeDirection:'none',giltTradeAmount:'',giltDurationYears:'5',boeFacility:'none',boeFundingAmount:'',hedgeDirection:'none',hedgeNotional:'',hedgeFixedRate:'',hedgeMaturityMonths:'24',
+  dividendPayoutRatio:'30%',at1CouponMode:'auto',giltTradeDirection:'none',giltTradeAmount:'',giltDurationYears:'5',boeFacility:'none',boeFundingAmount:'',...ILTR_DEFAULTS,hedgeDirection:'none',hedgeNotional:'',hedgeFixedRate:'',hedgeMaturityMonths:'24',
   ...overrides,
 });
 
@@ -71,6 +72,22 @@ describe('capital-markets transaction ticket', () => {
     expect(markup).toContain('7 years');
     expect(markup).toContain('Clearing spread');
     expect(markup).toContain('all-in yield');
+  });
+
+  it('explains outstanding AT1 pressure and suppresses indicative yields when the market closes', () => {
+    const bank = structuredClone(initialState);
+    bank.financial.capital.at1 = 2 * bank.financial.capital.cet1;
+    const state = form({ capitalMarketsInstrument: 'at1', capitalMarketsTargetAmount: '100m' });
+    const quote = buildPlayerCapitalMarketsQuote(bank, baseConfig, {
+      instrument: 'at1', targetAmount: 100e6, maxSpreadBps: 4000,
+    });
+    const markup = renderToStaticMarkup(
+      <ActionsPanel department="Capital" state={state} onChange={() => {}} capitalMarketsQuote={quote} />,
+    );
+    expect(markup).toContain('Market closed for this issue');
+    expect(markup).toContain('Outstanding AT1 relative to CET1');
+    expect(markup).not.toContain('Expected all-in yield');
+    expect(quote).not.toHaveProperty('fundingMarketAssessment');
   });
 
   it('uses shared form side effects when a rendered GUI selector changes', () => {

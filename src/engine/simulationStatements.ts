@@ -32,7 +32,7 @@ interface BalanceFlowResult {
   financingLiabilityFlow: number;
 }
 
-const advanceDateByMonths = (date: Date, months: number): Date => {
+export const advanceDateByMonths = (date: Date, months: number): Date => {
   const wholeMonths = Math.max(0, Math.round(months));
   const next = new Date(date.getTime());
   const day = next.getUTCDate();

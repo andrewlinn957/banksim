@@ -509,13 +509,24 @@
       "category": "one-off-transaction",
       "fields": [
         "boeFacility",
-        "boeFundingAmount"
+        "boeFundingAmount",
+        "iltrSpreadBps",
+        "iltrAmount2",
+        "iltrSpreadBps2",
+        "iltrAmount3",
+        "iltrSpreadBps3",
+        "iltrStrategy"
       ],
-      "units": "GBP",
+      "units": "GBP, bp",
       "fieldChoices": {
         "boeFacility": [
           "STR",
           "ILTR"
+        ],
+        "iltrStrategy": [
+          "even",
+          "frontLoaded",
+          "refinance"
         ]
       },
       "persistent": false,
@@ -533,7 +544,7 @@
         "src/application/playerSession.ts"
       ],
       "label": "Bank of England funding",
-      "description": "Draw STR or ILTR funding subject to current collateral and funding capacity. Editing fields leaves a draft only; queue_transaction submits the ticket for the next close.",
+      "description": "Draw STR or bid for ILTR in up to three incremental amounts (£1m multiples, maximum spreads in whole bp from 3 to 1000). Editing fields leaves a draft only. queue_transaction submits the ticket for the next close.",
       "defaultSource": "Transaction drafts initialize to none/empty in the opening action form; dynamic quotes and Treasury limits are returned by shared reports and GET /controls.",
       "validationBehaviour": "TypeBox request validation and shared control/parser validation; rejected commands return structured issues without a session revision or economic close.",
       "lifecycle": "Edit a GUI-shaped draft; explicit queue submission validates and clears the draft form; the queued item executes at a valid monthly close; cancellation removes a queued item and does not restore the cleared draft; close clears one-off drafts and queue items."
@@ -721,7 +732,8 @@
       "source": [
         "src/game/departments.ts",
         "src/presentation/quotes.ts",
-        "src/presentation/playerPreviews.ts"
+        "src/presentation/playerPreviews.ts",
+        "src/presentation/reports/iltr.ts"
       ],
       "precision": "Use the shared presentation builder; preserve GUI labels, units, history and displayed precision.",
       "status": "shared-builder-and-player-api"

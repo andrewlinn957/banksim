@@ -59,3 +59,25 @@ describe('leaderboard replay', () => {
     await expect(replayScore({...input,journal:[...journal,{}]})).rejects.toThrow();
   }, 20000);
 });
+
+it('rebuilds a custom ILTR ladder and rejects changes inside nested bids', async () => {
+  const prepared = prepareScenarioSession(null);
+  const controller = new SimulationController(prepared.config);
+  const initial = createPlayerSessionState({prepared, controller, scenarioId:null, runId:'browser-auction-12345'});
+  const queued = queuePlayerSessionTransaction({...initial, actionForm:{
+    ...initial.actionForm, boeFacility:'ILTR', iltrStrategy:'frontLoaded',
+    boeFundingAmount:'60m', iltrSpreadBps:'25', iltrAmount2:'30m', iltrSpreadBps2:'12',
+    iltrAmount3:'10m', iltrSpreadBps3:'4',
+  }}, 'boeFunding');
+  if (!queued.accepted) throw new Error('auction rejected');
+  const close = closePlayerSessionMonth(queued.session,controller);
+  if (!close.accepted) throw new Error('close rejected');
+  const journal = JSON.parse(JSON.stringify([captureSparseMonth(initial,queued.session)]));
+  const input = {
+    runId:initial.runId, engine:REPLAY_ENGINE_VERSION, scenarioId:null, plan:false, cause:'retired',
+    journal, finalHash:await canonicalBankStateHash(close.session.bankState),
+  };
+  expect(await replayScore(input)).toMatchObject({months:1, cause:'retired'});
+  journal[0].queue[0].action.bids[1].extra = true;
+  await expect(replayScore(input)).rejects.toThrow();
+});
