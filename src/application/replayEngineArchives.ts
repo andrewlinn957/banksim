@@ -20,4 +20,5 @@ export const REPLAY_ENGINE_ARCHIVES: Readonly<Record<string, { commit: string; f
     commit: 'a4c6644a3dc9b976d2b862749428783f751544fb',
     file: 'banksim-funding-v5.js',
   },
+  'banksim-iltr-v6': { commit: '8b06f1f87c9f386f0d627e5237267e5bda194b5d', file: 'banksim-iltr-v6.js' },
 };
