@@ -214,7 +214,7 @@ export const buildPlayerRunExtract = ({ bankState, stateHistory, simConfig, time
       case 'adjustRate': return ['rate', action.productType, round(action.newRate * 100)];
       case 'buySellAsset': return ['asset', action.productType, millions(action.amountDelta), action.rate === undefined ? null : round(action.rate * 100), action.tenorMonths ?? null];
       case 'launchCapitalMarketsTransaction': return ['issue', action.instrument, millions(action.targetAmount), action.maxDiscount === undefined ? null : round(action.maxDiscount * 100), action.maxSpreadBps ?? null, action.tenorMonths ?? null];
-      case 'drawBoeFunding': return ['boe', action.facility, millions(action.amount)];
+      case 'drawBoeFunding': return ['boe', action.facility, millions(action.amount), ...(action.bids ? [action.strategy, action.bids.map(b => [millions(b.amount), b.spreadBps])] : [])];
       case 'setUnderwriting': return ['underwriting', action.productType, round(action.tightness * 100)];
       case 'setMortgagePolicy': return ['mortgage', round(action.maxLtv * 100), action.fixedPeriodMonths];
       case 'setTermDepositPolicy': return ['term', action.tenorMonths];
@@ -453,7 +453,7 @@ export const buildPlayerRunExtract = ({ bankState, stateHistory, simConfig, time
       decisionLegend: {
         tuple: '[elapsed month, action tuples, shock tuples]; elapsed month 1 is the first simulated month.',
         actions: {
-          rate: '[type, product, new rate %]', asset: '[type, product, amount £m, rate %, tenor months]', issue: '[type, instrument, target £m, max discount %, max spread bp, tenor months]', boe: '[type, facility, amount £m]', underwriting: '[type, product, selectivity %]', mortgage: '[type, max LTV %, fixed months]', term: '[type, term months]', hedge: '[type, direction, notional £m, fixed rate %, maturity months]', capitalPolicy: '[type, dividend payout % of positive profit, AT1 coupon mode]', targets: '[type, risk targets as percentages or null]'
+          rate: '[type, product, new rate %]', asset: '[type, product, amount £m, rate %, tenor months]', issue: '[type, instrument, target £m, max discount %, max spread bp, tenor months]', boe: '[type, facility, amount £m, optional strategy, optional bids [[£m, max bp]] ]', underwriting: '[type, product, selectivity %]', mortgage: '[type, max LTV %, fixed months]', term: '[type, term months]', hedge: '[type, direction, notional £m, fixed rate %, maturity months]', capitalPolicy: '[type, dividend payout % of positive profit, AT1 coupon mode]', targets: '[type, risk targets as percentages or null]'
         },
         shocks: {
           depositCompetition: '[type, retail rate increase pp, corporate rate increase pp]', marketSpread: '[type, wholesale spread bp, loan spread bp, repo haircut increase]', depositRun: '[type, outflow multiplier %]', downturn: '[type, PD multiplier %, LGD multiplier %]', counterpartyDefault: '[type, product, loss £m]', rolloverStress: '[type, access multiplier %, spread bp]'

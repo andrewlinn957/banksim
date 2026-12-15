@@ -30,3 +30,10 @@
 .pricing-toggle button[aria-pressed=true]{background:var(--line,#d8d1c6);font-weight:700}
 .pricing-toggle button:disabled{cursor:default;opacity:.55}
 .pricing-cap-warning{color:var(--muted,#6e6a63)}
+
+.iltr-scroll { overflow:auto; max-height:23rem; }
+.iltr-scroll .data-table { white-space:nowrap; }
+.iltr-bids { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:.8rem; }
+.iltr-bids .field, .iltr-bids .money-input-row { min-width:0; }
+.iltr-bids .money-input-row { flex-wrap:wrap; }
+@media(max-width:540px) { .iltr-bids { grid-template-columns:minmax(0,1fr); } }

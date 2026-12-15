@@ -1,3 +1,4 @@
+import { ILTR_DEFAULTS } from '../application/playerControls';
 import { describe,it,expect,vi } from 'vitest';
 import type { ReactElement, ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -9,7 +10,7 @@ const form:ActionFormState={
  retailCurrentAccountRate:'2%',termDepositRate:'3.8%',termDepositTenorMonths:'12',corporateDepositRate:'3%',mortgageRate:'5%',consumerLoanRate:'10.5%',corporateLoanRate:'6%',
  mortgageUnderwritingTightness:'.5',consumerUnderwritingTightness:'.5',corporateUnderwritingTightness:'.5',mortgageMaxLtv:'.85',mortgageFixedPeriodMonths:'24',
  capitalMarketsInstrument:'none',capitalMarketsTargetAmount:'',capitalMarketsMaxDiscount:'15%',capitalMarketsMaxSpreadBps:'1000',capitalMarketsTenorMonths:'60',
- dividendPayoutRatio:'30%',at1CouponMode:'auto',giltTradeDirection:'buy',giltTradeAmount:'250m',giltDurationYears:'5',boeFacility:'none',boeFundingAmount:'',hedgeDirection:'none',hedgeNotional:'',hedgeFixedRate:'',hedgeMaturityMonths:'24'
+ dividendPayoutRatio:'30%',at1CouponMode:'auto',giltTradeDirection:'buy',giltTradeAmount:'250m',giltDurationYears:'5',boeFacility:'none',boeFundingAmount:'',...ILTR_DEFAULTS,hedgeDirection:'none',hedgeNotional:'',hedgeFixedRate:'',hedgeMaturityMonths:'24'
 };
 const noop=()=>{};
 const props={state:initialState,history:[initialState],form,errors:{},hasErrors:false,onChange:noop,onReport:noop,onHelp:noop};

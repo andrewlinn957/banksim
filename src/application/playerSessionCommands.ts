@@ -38,7 +38,16 @@ export interface PlayerTransactionDraftUpdates {
     tenorMonths: ScalarDraftValue;
   }>;
   gilt?: Partial<{ direction: 'none' | 'buy' | 'sell'; amountGbp: ScalarDraftValue; tenorMonths: ScalarDraftValue }>;
-  boeFunding?: Partial<{ facility: 'none' | 'STR' | 'ILTR'; amountGbp: ScalarDraftValue }>;
+  boeFunding?: Partial<{
+    facility: 'none' | 'STR' | 'ILTR';
+    amountGbp: ScalarDraftValue;
+    spreadBps: ScalarDraftValue;
+    amountGbp2: ScalarDraftValue;
+    spreadBps2: ScalarDraftValue;
+    amountGbp3: ScalarDraftValue;
+    spreadBps3: ScalarDraftValue;
+    strategy: ActionFormState['iltrStrategy'];
+  }>;
   hedge?: Partial<{
     direction: 'none' | 'payFixedReceiveFloat' | 'receiveFixedPayFloat';
     notionalGbp: ScalarDraftValue;
@@ -59,7 +68,7 @@ const fieldValue = (value: ScalarDraftValue): string => String(value);
 const DRAFT_FIELDS: Record<keyof PlayerTransactionDraftUpdates, readonly ActionFormField[]> = {
   capitalMarkets: ['capitalMarketsInstrument', 'capitalMarketsTargetAmount', 'capitalMarketsMaxDiscount', 'capitalMarketsMaxSpreadBps', 'capitalMarketsTenorMonths'],
   gilt: ['giltTradeDirection', 'giltTradeAmount', 'giltDurationYears'],
-  boeFunding: ['boeFacility', 'boeFundingAmount'],
+  boeFunding: PLAYER_CONTROL_REGISTRY.find(control => control.id === 'transaction.boe_funding')!.formFields,
   hedge: ['hedgeDirection', 'hedgeNotional', 'hedgeMaturityMonths', 'hedgeFixedRate'],
 };
 
@@ -73,7 +82,7 @@ const KIND_FOR_DRAFT: Record<keyof PlayerTransactionDraftUpdates, PlayerTransact
 const ALLOWED_DRAFT_KEYS: Record<keyof PlayerTransactionDraftUpdates, readonly string[]> = {
   capitalMarkets: ['area', 'instrument', 'targetAmountGbp', 'maxDiscountRatio', 'maxSpreadBps', 'tenorMonths'],
   gilt: ['direction', 'amountGbp', 'tenorMonths'],
-  boeFunding: ['facility', 'amountGbp'],
+  boeFunding: ['facility', 'amountGbp', 'spreadBps', 'amountGbp2', 'spreadBps2', 'amountGbp3', 'spreadBps3', 'strategy'],
   hedge: ['direction', 'notionalGbp', 'maturityMonths'],
 };
 
@@ -189,6 +198,20 @@ const applyDraftUpdates = (
         const facility = patch.boeFacility ?? current.actionForm.boeFacility;
         if (facility === 'none' && Object.hasOwn(values, 'amountGbp')) issues.push({ field: 'boeFunding.facility', message: 'Select a Bank of England facility before editing the drawing amount' });
         if (facility === 'none') patch.boeFundingAmount = '';
+        if (facility === 'ILTR') {
+          allowScalar('spreadBps', 'iltrSpreadBps');
+          allowScalar('amountGbp2', 'iltrAmount2');
+          allowScalar('spreadBps2', 'iltrSpreadBps2');
+          allowScalar('amountGbp3', 'iltrAmount3');
+          allowScalar('spreadBps3', 'iltrSpreadBps3');
+          if (values.strategy !== undefined) {
+            const strategy = values.strategy;
+            if (strategy === 'even' || strategy === 'frontLoaded' || strategy === 'refinance') patch.iltrStrategy = strategy;
+            else issues.push({ field: 'boeFunding.strategy', message: 'Choose even, frontLoaded or refinance' });
+          }
+        } else if (Object.keys(values).some(key => key !== 'amountGbp' && key !== 'facility')) {
+          issues.push({ field: 'boeFunding.facility', message: 'Select ILTR to edit auction bids' });
+        }
         break;
       }
       case 'hedge': {

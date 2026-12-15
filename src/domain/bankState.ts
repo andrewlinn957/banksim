@@ -34,7 +34,26 @@ export interface LoanPipelineState {
 export type LoanPipelineMap = Partial<Record<ProductType, LoanPipelineState>>;
 export type LoanWorkoutPipelineMap = Partial<Record<ProductType, LoanWorkoutBucket[]>>;
 
+export interface IltrResult {
+  month: number;
+  monthTarget: number;
+  auctionDate: string;
+  settlementDate: string;
+  maturityDate: string;
+  requested: number;
+  allocated: number;
+  spreadBps: number;
+  marginal: number;
+  total: number;
+  peerAwards: Record<'A' | 'B' | 'C', number>;
+}
+
 export interface ContractualMaturityBucket {
+  facility?: 'ILTR' | 'STR';
+  spreadBps?: number;
+  settlementDate?: string;
+  maturityDate?: string;
+  daysToMaturity?: number;
   /** Gilt market value required at this BoE drawing's contractual haircut. */
   pledgedGilts?: number;
   tenorMonths: number;
@@ -158,6 +177,7 @@ export interface SimulationStatus {
 }
 
 export interface BankState {
+  iltr?: { seed: number; history: IltrResult[] };
   time: SimulationTime;
   financial: FinancialState;
   risk: RiskState;

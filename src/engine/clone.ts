@@ -162,6 +162,7 @@ const cloneDate = (raw: Date): Date => new Date(raw.getTime());
 
 export const cloneBankState = (state: BankState): BankState => ({
   ...state,
+  iltr: state.iltr && { ...state.iltr, history: state.iltr.history.map(row => ({ ...row, peerAwards: { ...row.peerAwards } })) },
   time: { ...state.time, date: cloneDate(state.time.date) },
   financial: {
     balanceSheet: cloneBalanceSheet(state.financial.balanceSheet),
