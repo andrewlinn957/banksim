@@ -36,7 +36,9 @@ export const playerTransactionLabel = (action: PlayerOneOffTransactionAction): s
   switch (action.type) {
     case 'buySellAsset': return `${action.amountDelta > 0 ? 'Buy' : 'Sell'} gilts · ${formatCurrency(Math.abs(action.amountDelta))}`;
     case 'launchCapitalMarketsTransaction': return `${getCapitalMarketsInstrument(action.instrument).label} · ${formatCurrency(action.targetAmount)}`;
-    case 'drawBoeFunding': return `${action.facility} drawing · ${formatCurrency(action.amount)}`;
+    case 'drawBoeFunding': return action.facility === 'ILTR' && action.bids
+      ? `ILTR bid · ${action.strategy ?? 'even'} · ${action.bids.map(bid => `£${bid.amount / 1e6}m @ ${bid.spreadBps}bp`).join(', ')}`
+      : `${action.facility} drawing · ${formatCurrency(action.amount)}`;
     case 'enterHedge': return `${action.direction === 'payFixedReceiveFloat' ? 'Pay fixed' : 'Receive fixed'} swap · ${formatCurrency(action.notional)}`;
   }
 };

@@ -129,6 +129,15 @@ const computeIrrbbSensitivities = (
   config: SimulationConfig
 ): { niiSensitivity100bp: number; eveSensitivity100bp: number } => {
   const duration = (item: BalanceSheetItem): number => {
+    const facility = PRODUCTS[item.productType].capabilities.boeFunding;
+    if (facility) {
+      // Indexed draws reset with reserves. Older fixed drawings still carry
+      // their contractual duration until they expire.
+      const buckets = state.fundingLadders[item.productType] ?? [];
+      const total = buckets.reduce((sum, b) => sum + b.notional, 0);
+      return total > 0 ? buckets.reduce((sum, b) => sum + b.notional *
+        (b.facility === facility.indexedFacility ? 0.05 : Math.max(.08, b.monthsToMaturity / 12)), 0) / total : 1;
+    }
     switch (item.productType) {
       case AssetProductType.CashReserves: return 0.05;
       case AssetProductType.Gilts: return Math.max(0, item.security?.effectiveDurationYears ?? state.behaviour.treasuryPolicy?.giltDurationYears ?? 5);
@@ -140,7 +149,7 @@ const computeIrrbbSensitivities = (
       }
       case LiabilityProductType.CorporateOperatingDeposits: return .25;
       case LiabilityProductType.CorporateNonOperatingDeposits: return .15;
-      case LiabilityProductType.WholesaleFundingLT: case LiabilityProductType.BankOfEnglandFunding: case LiabilityProductType.Tier2Debt: {
+      case LiabilityProductType.WholesaleFundingLT: case LiabilityProductType.Tier2Debt: {
         const b=state.fundingLadders?.[item.productType]??[]; const n=b.reduce((s,x)=>s+x.notional,0); return n>0?b.reduce((s,x)=>s+x.notional*Math.max(.08,x.monthsToMaturity/12),0)/n:1;
       }
       default: return item.side===BalanceSheetSide.Asset ? (config.behaviour.irrbb?.baseAssetDurationYears ?? 3) : (config.behaviour.irrbb?.baseLiabilityDurationYears ?? 1.5);

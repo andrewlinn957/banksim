@@ -90,7 +90,13 @@ const draftSchemas: Record<string, JsonObject> = {
   }),
   boeFunding: partialObjectSchema({
     facility: { type: 'string', enum: ['STR', 'ILTR', 'none'], description: 'Funding facility, or none to clear the selection.' },
-    amountGbp: numberOrClearSchema('Requested drawing in GBP; BankSim applies current collateral and funding limits.'),
+    amountGbp: numberOrClearSchema('STR amount or first ILTR bid in GBP. ILTR bids use £1m increments and share the funding limit.'),
+    spreadBps: numberOrClearSchema('First ILTR maximum spread over Bank Rate, whole bp from 3 to 1000, default 10.'),
+    amountGbp2: numberOrClearSchema('Optional additional ILTR bid in GBP.'),
+    spreadBps2: numberOrClearSchema('Second ILTR maximum spread in whole bp from 3 to 1000, default 6.'),
+    amountGbp3: numberOrClearSchema('Optional additional ILTR bid in GBP.'),
+    spreadBps3: numberOrClearSchema('Third ILTR maximum spread in whole bp from 3 to 1000, default 3.'),
+    strategy: { type: 'string', enum: ['even', 'frontLoaded', 'refinance'], description: 'ILTR weekly scheduling. See report.department.treasury for results and maturities.' },
   }),
   hedge: partialObjectSchema({
     direction: { type: 'string', enum: ['payFixedReceiveFloat', 'receiveFixedPayFloat', 'none'], description: 'Swap direction, or none to clear the selection.' },

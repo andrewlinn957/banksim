@@ -35,6 +35,12 @@ const DraftFields = Type.Object({
   boeFunding: Type.Optional(Type.Object({
     facility: Type.Optional(Type.Union([Type.Literal('none'), Type.Literal('STR'), Type.Literal('ILTR')])),
     amountGbp: Type.Optional(DraftValue),
+    spreadBps: Type.Optional(DraftValue),
+    amountGbp2: Type.Optional(DraftValue),
+    spreadBps2: Type.Optional(DraftValue),
+    amountGbp3: Type.Optional(DraftValue),
+    spreadBps3: Type.Optional(DraftValue),
+    strategy: Type.Optional(Type.Union([Type.Literal('even'), Type.Literal('frontLoaded'), Type.Literal('refinance')])),
   }, { additionalProperties: false, minProperties: 1 })),
   hedge: Type.Optional(Type.Object({
     direction: Type.Optional(Type.Union([Type.Literal('none'), Type.Literal('payFixedReceiveFloat'), Type.Literal('receiveFixedPayFloat')])),

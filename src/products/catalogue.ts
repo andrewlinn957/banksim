@@ -104,7 +104,12 @@ export interface TreasuryAssetCapability {
   permittedTenorMonths?: readonly number[];
 }
 
+/** Eligibility is independent of the asset's LCR and NSFR classifications. */
+export type BoeCollateralSet = 'A' | 'B' | 'C';
+
 export interface ProductCapabilities {
+  boeCollateral?: { set: BoeCollateralSet };
+  boeFunding?: { collateralProduct: string; collateralSet: BoeCollateralSet; indexedFacility: 'ILTR' };
   customerDeposit?: CustomerDepositCapability;
   loan?: LoanCapability;
   wholesaleFunding?: WholesaleFundingCapability;
@@ -195,6 +200,7 @@ export const ASSET_PRODUCTS = defineProducts({
     label: 'Gilts / Liquidity Portfolio',
     side: 'Asset',
     capabilities: {
+      boeCollateral: { set: 'A' },
       treasuryAsset: {
         tradable: true,
         contractualMaturity: true,
@@ -430,7 +436,9 @@ export const LIABILITY_PRODUCTS = defineProducts({
     productType: 'BankOfEnglandFunding',
     label: 'Bank of England secured funding',
     side: 'Liability',
-    capabilities: {},
+    capabilities: {
+      boeFunding: { collateralProduct: 'Gilts', collateralSet: 'A', indexedFacility: 'ILTR' },
+    },
     regulatory: {
       liquidity: 'centralBankSecuredFunding',
       nsfrAsf: 'centralBank',

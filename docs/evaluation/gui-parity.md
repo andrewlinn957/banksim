@@ -28,7 +28,7 @@ The table below is generated from the machine-readable inventory. That inventory
 | `policy.capital.risk_appetite` | Finance & Capital / Board risk appetite; Risk & Regulatory | ratios and GBP EVE limit | Standing policy; persists | `set_risk_appetite` |
 | `transaction.capital_markets` | Finance & Capital / Raise capital; Treasury & Funding / Wholesale funding markets | GBP, discount ratio, spread basis points, tenor months; Capital: cet1, at1, tier2; Treasury: senior | Editable form draft; explicit queue submission clears the draft; queued item executes at close; cancel removes queued item | `update_decisions, queue_transaction, cancel_transaction` |
 | `transaction.gilt` | Treasury & Funding / Gilt transaction | GBP and tenor years; giltTradeDirection: buy, sell; giltDurationYears: 2, 5, 10 | Editable form draft; explicit queue submission clears the draft; queued item executes at close; cancel removes queued item | `update_decisions, queue_transaction, cancel_transaction` |
-| `transaction.boe_funding` | Treasury & Funding / Central-bank funding | GBP; boeFacility: STR, ILTR | Editable form draft; explicit queue submission clears the draft; queued item executes at close; cancel removes queued item | `update_decisions, queue_transaction, cancel_transaction` |
+| `transaction.boe_funding` | Treasury & Funding / Central-bank funding | STR in GBP or ILTR in £1m increments with whole bp limits | Bid for up to three tranches. Queueing reserves capacity for the total. Results and maturities appear in `report.department.treasury.iltr` | `update_decisions, queue_transaction, cancel_transaction` |
 | `transaction.hedge` | Treasury & Funding / Interest-rate hedging | GBP notional and months; 0–…; hedgeDirection: payFixedReceiveFloat, receiveFixedPayFloat; hedgeMaturityMonths: 12, 24, 60 | Editable form draft; explicit queue submission clears the draft; queued item executes at close; cancel removes queued item | `update_decisions, queue_transaction, cancel_transaction` |
 | `time.advance` | Time console / month, quarter, year, continuous, pause | months per command; 1 to configured maximum (default 12); choices: month, quarter, year, continuous | Player setting / bounded time command | `advance_time, set_safety_pause` |
 | `mode.scenario` | Scenarios / select and start | null = sandbox; `supervisory-review`, `wholesale-funding-reliance`, `corporate-credit-boom` | Assigned before the player starts | `admin_create_run` |
@@ -43,6 +43,16 @@ The table below is generated from the machine-readable inventory. That inventory
 - Treasury ticket limits are extracted to `src/presentation/treasuryLimits.ts` and used by both interfaces. The existing GUI passes `baseConfig` for haircut/headroom even in scenarios; the API mirrors that behaviour. This is recorded as existing GUI behaviour and a possible game bug, not corrected only for the API.
 - Risk-appetite targets are validated against current prudential floors, queued for the next close and then persist. `targets: null` restores automatic targets. The controls response supplies current targets, floors and ceilings.
 - Monthly closes are the only simulation transitions. `advance_time` accepts a finite month count (API maximum 12 by default, configurable lower). The controls response gives months to the next quarter/year boundary. Horizon, bank failure and safety pause stop advancement. A remote client can pause between closes; browser-tab visibility pause has no remote equivalent. Invalid commands do not close a month.
+
+### ILTR auction instructions
+
+In `update_decisions`, set `drafts.boeFunding` to a monthly instruction such as the following.
+
+```json
+{"facility":"ILTR","strategy":"even","amountGbp":50000000,"spreadBps":20,"amountGbp2":30000000,"spreadBps2":10,"amountGbp3":20000000,"spreadBps3":5}
+```
+
+Submit with `queue_transaction` and kind `boeFunding`. Each additional amount increases the target. The example requests £100m in total. Each maximum spread over Bank Rate is an integer between 3 and 1000 bp. Defaults are 10, 6 and 3 bp. Leave additional amounts empty to skip them. Scheduling options are `even` (default), `frontLoaded` and `refinance`. The Treasury report returns the weekly results, allocation weighted spread and maturity schedule under `data.iltr`. An accepted ticket can receive a partial allocation or none.
 
 ## Player information surfaces
 

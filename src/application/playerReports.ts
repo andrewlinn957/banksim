@@ -1,3 +1,4 @@
+import { buildIltrReport } from '../presentation/reports/iltr';
 import type { Department } from '../game/departments';
 import { departmentSummary } from '../game/departments';
 import { customerDeposits, periodHistory } from '../game/management';
@@ -73,7 +74,7 @@ export const buildPlayerReport = (
     case 'report.department.lending':
       return { reportId, data: departmentSummary('Lending', state, history) };
     case 'report.department.treasury':
-      return { reportId, data: departmentSummary('Treasury', state, history) };
+      return { reportId, data: { ...departmentSummary('Treasury', state, history), iltr: buildIltrReport(state) } };
     case 'report.department.capital':
       return { reportId, data: departmentSummary('Capital', state, history) };
     case 'report.dashboard.risk':

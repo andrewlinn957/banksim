@@ -1,3 +1,4 @@
+import { ILTR_DEFAULTS } from '../application/playerControls';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactElement, ReactNode } from 'react';
@@ -11,7 +12,7 @@ const form = (overrides: Partial<ActionFormState> = {}): ActionFormState => ({
   retailCurrentAccountRate:'3%',termDepositRate:'4%',termDepositTenorMonths:'12',corporateDepositRate:'3%',
   mortgageRate:'5%',consumerLoanRate:'8%',corporateLoanRate:'6%',mortgageUnderwritingTightness:'0.2',consumerUnderwritingTightness:'0.3',corporateUnderwritingTightness:'0.2',
   mortgageMaxLtv:'0.85',mortgageFixedPeriodMonths:'24',capitalMarketsInstrument:'none',capitalMarketsTargetAmount:'',capitalMarketsMaxDiscount:'15%',capitalMarketsMaxSpreadBps:'1000',capitalMarketsTenorMonths:'60',
-  dividendPayoutRatio:'30%',at1CouponMode:'auto',giltTradeDirection:'none',giltTradeAmount:'',giltDurationYears:'5',boeFacility:'none',boeFundingAmount:'',hedgeDirection:'none',hedgeNotional:'',hedgeFixedRate:'',hedgeMaturityMonths:'24',
+  dividendPayoutRatio:'30%',at1CouponMode:'auto',giltTradeDirection:'none',giltTradeAmount:'',giltDurationYears:'5',boeFacility:'none',boeFundingAmount:'',...ILTR_DEFAULTS,hedgeDirection:'none',hedgeNotional:'',hedgeFixedRate:'',hedgeMaturityMonths:'24',
   ...overrides,
 });
 

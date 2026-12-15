@@ -38,11 +38,26 @@ export interface ActionFormState {
   giltDurationYears: string;
   boeFacility: 'none' | 'STR' | 'ILTR';
   boeFundingAmount: string;
+  iltrSpreadBps: string;
+  iltrAmount2: string;
+  iltrSpreadBps2: string;
+  iltrAmount3: string;
+  iltrSpreadBps3: string;
+  iltrStrategy: 'even' | 'frontLoaded' | 'refinance';
   hedgeDirection: 'none' | 'payFixedReceiveFloat' | 'receiveFixedPayFloat';
   hedgeNotional: string;
   hedgeFixedRate: string;
   hedgeMaturityMonths: string;
 }
+
+export const ILTR_DEFAULTS = {
+  iltrSpreadBps: '10', iltrAmount2: '', iltrSpreadBps2: '6', iltrAmount3: '', iltrSpreadBps3: '3', iltrStrategy: 'even',
+} as const;
+export const iltrRows = [
+  ['boeFundingAmount', 'iltrSpreadBps'], ['iltrAmount2', 'iltrSpreadBps2'], ['iltrAmount3', 'iltrSpreadBps3'],
+] as const;
+export const boeTicketAmount = (values: ParsedActionFormInputs['values']) =>
+  iltrRows.reduce((sum, [field]) => sum + (values[field] ?? 0), 0);
 
 export type ActionFormField = keyof ActionFormState;
 
@@ -83,7 +98,7 @@ export const PLAYER_CONTROL_REGISTRY: readonly PlayerControlDefinition[] = [
   { id: 'policy.capital.risk_appetite', area: 'Capital', label: 'Board risk appetite', description: 'Internal capital, leverage, liquidity and IRRBB EVE targets. Targets apply on the next close and persist until changed.', formFields: [], category: 'pending-policy', guiLocation: 'Finance & Capital / Board risk appetite; Risk & Regulatory', units: 'ratios and GBP EVE limit', persistent: true, engineActions: ['setRiskAppetite'] },
   { id: 'transaction.capital_markets', area: 'Capital', label: 'Capital markets transaction', description: 'At most one capital or debt issue ticket may be drafted for the next close.', formFields: ['capitalMarketsInstrument', 'capitalMarketsTargetAmount', 'capitalMarketsMaxDiscount', 'capitalMarketsMaxSpreadBps', 'capitalMarketsTenorMonths'], category: 'one-off-transaction', guiLocation: 'Finance & Capital / Raise capital; Treasury & Funding / Wholesale funding markets', units: 'GBP, discount ratio, spread basis points, tenor months', areaChoices: { Capital: ['cet1', 'at1', 'tier2'], Treasury: ['senior'] }, persistent: false, engineActions: ['launchCapitalMarketsTransaction'] },
   { id: 'transaction.gilt', area: 'Treasury', label: 'Gilt transaction', description: 'Buy gilts at one selected tenor, or sell proportionally across maturities.', formFields: ['giltTradeDirection', 'giltTradeAmount', 'giltDurationYears'], category: 'one-off-transaction', guiLocation: 'Treasury & Funding / Gilt transaction', units: 'GBP and tenor years', fieldChoices: { giltTradeDirection: ['buy', 'sell'], giltDurationYears: [2, 5, 10] }, persistent: false, engineActions: ['buySellAsset'] },
-  { id: 'transaction.boe_funding', area: 'Treasury', label: 'Bank of England funding', description: 'Draw STR or ILTR funding subject to current collateral and funding capacity.', formFields: ['boeFacility', 'boeFundingAmount'], category: 'one-off-transaction', guiLocation: 'Treasury & Funding / Central-bank funding', units: 'GBP', fieldChoices: { boeFacility: ['STR', 'ILTR'] }, persistent: false, engineActions: ['drawBoeFunding'] },
+  { id: 'transaction.boe_funding', area: 'Treasury', label: 'Bank of England funding', description: 'Draw STR or bid for ILTR in up to three incremental amounts (£1m multiples, maximum spreads in whole bp from 3 to 1000).', formFields: ['boeFacility', ...iltrRows.flat(), 'iltrStrategy'], category: 'one-off-transaction', guiLocation: 'Treasury & Funding / Central-bank funding', units: 'GBP, bp', fieldChoices: { boeFacility: ['STR', 'ILTR'], iltrStrategy: ['even', 'frontLoaded', 'refinance'] }, persistent: false, engineActions: ['drawBoeFunding'] },
   { id: 'transaction.hedge', area: 'Treasury', label: 'Interest-rate swap', description: 'Enter a swap with a current-market fixed rate and a GUI-permitted maturity.', formFields: ['hedgeDirection', 'hedgeNotional', 'hedgeMaturityMonths'], category: 'one-off-transaction', guiLocation: 'Treasury & Funding / Interest-rate hedging', units: 'GBP notional and months', fieldChoices: { hedgeDirection: ['payFixedReceiveFloat', 'receiveFixedPayFloat'], hedgeMaturityMonths: [12, 24, 60] }, minimum: 0, persistent: false, engineActions: ['enterHedge'] },
 ] as const;
 
@@ -117,7 +132,9 @@ export const capitalMarketsInstrumentsForArea = (area: 'Capital' | 'Treasury'): 
 export const buildDraftTransactionLabels = (form: ActionFormState): string[] => [
   form.capitalMarketsInstrument !== 'none' ? `${getCapitalMarketsInstrument(form.capitalMarketsInstrument).label}: ${form.capitalMarketsTargetAmount || 'amount required'}` : null,
   form.giltTradeDirection !== 'none' ? `${form.giltTradeDirection === 'buy' ? 'Buy' : 'Sell'} gilts: ${form.giltTradeAmount || 'amount required'}` : null,
-  form.boeFacility !== 'none' ? `${form.boeFacility} drawing: ${form.boeFundingAmount || 'amount required'}` : null,
+  form.boeFacility === 'ILTR'
+    ? `ILTR bid (${form.iltrStrategy}): ${iltrRows.filter(([amount]) => form[amount]).map(([amount, spread]) => `${form[amount]} @ ${form[spread]}bp`).join(', ') || 'amount required'}`
+    : form.boeFacility !== 'none' ? `${form.boeFacility} drawing: ${form.boeFundingAmount || 'amount required'}` : null,
   form.hedgeDirection !== 'none' ? `${form.hedgeDirection === 'payFixedReceiveFloat' ? 'Pay fixed' : 'Receive fixed'} swap: ${form.hedgeNotional || 'notional required'}` : null,
 ].filter((item): item is string => item !== null);
 
@@ -151,6 +168,7 @@ export const updateActionFormFields = (
     }
   }
   if (patch.giltTradeDirection === 'none') next.giltTradeAmount = '';
+  if (patch.boeFacility && patch.boeFacility !== 'ILTR') Object.assign(next, ILTR_DEFAULTS);
   if (patch.boeFacility === 'none') next.boeFundingAmount = '';
   if (patch.hedgeDirection === 'none') {
     next.hedgeNotional = '';
@@ -223,7 +241,7 @@ const underwritingFields: readonly ActionFormField[] = PLAYER_CONTROL_REGISTRY
 const moneyFields: readonly ActionFormField[] = PLAYER_CONTROL_REGISTRY
   .filter((control) => control.category === 'one-off-transaction')
   .flatMap((control) => control.formFields)
-  .filter((field) => ['capitalMarketsTargetAmount', 'giltTradeAmount', 'boeFundingAmount', 'hedgeNotional'].includes(field));
+  .filter((field) => ['capitalMarketsTargetAmount', 'giltTradeAmount', 'boeFundingAmount', 'iltrAmount2', 'iltrAmount3', 'hedgeNotional'].includes(field));
 
 export interface ParsedActionFormInputs {
   values: Partial<Record<keyof ActionFormState, number>>;
@@ -277,6 +295,7 @@ export const parseActionFormInputs = (state: ActionFormState, context: PlayerVal
   });
 
   moneyFields.forEach((field) => {
+    if (state.boeFacility !== 'ILTR' && (field === 'iltrAmount2' || field === 'iltrAmount3')) return;
     const parsed = parseMoneyInput(state[field]);
     if (parsed.error) {
       errors[field] = parsed.error;
@@ -303,6 +322,18 @@ export const parseActionFormInputs = (state: ActionFormState, context: PlayerVal
     if (state.giltTradeDirection === 'buy') checkChoice('giltDurationYears', state.giltDurationYears, choicesForFormField('giltDurationYears'));
   }
   if (state.boeFacility !== 'none') checkChoice('boeFacility', state.boeFacility, choicesForFormField('boeFacility'));
+  if (state.boeFacility === 'ILTR') {
+    checkChoice('iltrStrategy', state.iltrStrategy, choicesForFormField('iltrStrategy'));
+    for (const [amount, spread] of iltrRows) {
+      if (values[amount] === undefined) continue;
+      if (!Number.isSafeInteger(values[amount]) || values[amount]! <= 0 || values[amount]! % 1e6 !== 0) {
+        errors[amount] = 'Enter a positive multiple of £1m';
+      }
+      const bp = Number(state[spread]);
+      if (!Number.isInteger(bp) || bp < 3 || bp > 1000) errors[spread] = 'Enter a whole spread from 3 to 1000 bp';
+      else values[spread] = bp;
+    }
+  }
   if (state.hedgeDirection !== 'none') {
     checkChoice('hedgeDirection', state.hedgeDirection, choicesForFormField('hedgeDirection'));
     checkChoice('hedgeMaturityMonths', state.hedgeMaturityMonths, choicesForFormField('hedgeMaturityMonths'));
@@ -464,7 +495,11 @@ export const buildActionsFromParsed = (
   const queuedBoeFunding = queuedTransactions?.find((action): action is Extract<PlayerOneOffTransactionAction, { type: 'drawBoeFunding' }> => action.type === 'drawBoeFunding');
   if (queuedTransactions !== undefined) {
     if (queuedBoeFunding) actions.push(queuedBoeFunding);
-  } else if (formState.boeFacility!=='none' && values.boeFundingAmount!==undefined && values.boeFundingAmount>0) actions.push({type:'drawBoeFunding',facility:formState.boeFacility,amount:values.boeFundingAmount});
+  } else if (formState.boeFacility === 'ILTR' && values.boeFundingAmount) {
+    const bids = iltrRows.flatMap(([amount, spread]) => values[amount] && values[spread]
+      ? [{ amount: values[amount]!, spreadBps: values[spread]! }] : []);
+    actions.push({ type: 'drawBoeFunding', facility: 'ILTR', amount: boeTicketAmount(values), bids, strategy: formState.iltrStrategy });
+  } else if (formState.boeFacility==='STR' && values.boeFundingAmount!==undefined && values.boeFundingAmount>0) actions.push({type:'drawBoeFunding',facility:formState.boeFacility,amount:values.boeFundingAmount});
   const queuedCapitalMarkets = queuedTransactions?.find((action): action is Extract<PlayerOneOffTransactionAction, { type: 'launchCapitalMarketsTransaction' }> => action.type === 'launchCapitalMarketsTransaction');
   if (queuedTransactions !== undefined) {
     if (queuedCapitalMarkets) actions.push(queuedCapitalMarkets);
