@@ -23,10 +23,10 @@ export interface RecordedReplayResult {
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-const comparableHash = (value: unknown): string => hashJson(value === undefined ? { auditUndefinedValue: true } : value);
+const comparableHash = (value: unknown): string => hashJson(value === undefined ? { auditUndefinedValue: true } : JSON.parse(JSON.stringify(value)));
 
 const findMonthAuditRecords = (records: ReplayAuditRecord[]) => records.filter(
-  (record) => record.kind === 'month_closed' && isRecord(record.payload),
+  (record) => record.kind === 'month_closed',
 );
 
 /**
@@ -53,6 +53,12 @@ export const verifyRecordedReplay = (args: {
   const sequenceIssues = auditSequenceIssues(args.serverAudit);
   if (sequenceIssues.length > 0) {
     firstDivergence = { step: openingStep, expected: 'contiguous audit sequence', actual: sequenceIssues[0]!, reason: 'server audit sequence is incomplete or out of order' };
+  }
+
+  const creation = args.serverAudit[0];
+  if (!firstDivergence && (creation?.kind !== 'run_created' || !isRecord(creation.payload)
+    || creation.payload.openingStep !== openingStep || args.serverAudit.slice(1).some((record) => record.kind === 'run_created'))) {
+    firstDivergence = { step: openingStep, expected: 'one opening record', actual: 'missing, duplicate or inconsistent', reason: 'invalid run creation audit' };
   }
 
   for (const checkpoint of args.checkpoints) {
@@ -131,7 +137,16 @@ export const verifyRecordedReplay = (args: {
       break;
     }
 
-    state = cloneBankState(args.controller.step(state, entry.actions, entry.shocks, args.runId).nextState);
+    try {
+      state = cloneBankState(args.controller.step(state, entry.actions, entry.shocks, args.runId).nextState);
+    } catch (error) {
+      firstDivergence = {
+        step: entry.step, expected: checkpointByStep.get(entry.step) ?? null,
+        actual: error instanceof Error ? error.message : 'unknown engine error',
+        reason: 'engine failed to replay recorded month',
+      };
+      break;
+    }
     const actual = hashBankState(state);
     const expected = checkpointByStep.get(entry.step) ?? null;
     if (actual !== expected) {

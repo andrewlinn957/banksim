@@ -1,13 +1,15 @@
 import { test, expect, type Page } from '@playwright/test';
+import { composePrompt, parseStudioDefinition } from '../../evaluation-client/src/studio/definition';
 import { studioHtml } from '../../evaluation-client/src/studio/ui';
 const runs = [{ evalId: 'eval-1', evalName: 'Profit study', candidateId: 'luna', candidateLabel: 'Luna', model: 'gpt-6-luna', status: 'completed', runId: 'run-1', simulationStep: 3, horizonMonths: 3, estimatedUsd: 0.125, updatedAt: '2026-11-29T21:00:00Z' }];
-async function pageWithApi(page: Page): Promise<{ calls: string[] }> {
+async function pageWithApi(page: Page, localServerUrl = ''): Promise<{ calls: string[] }> {
   const calls: string[] = [];
   await page.route('http://studio.test/**', async route => {
     const path = new URL(route.request().url()).pathname; calls.push(path);
-    if (path === '/') return route.fulfill({ contentType: 'text/html', body: studioHtml('test-token') });
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: studioHtml('test-token', '', localServerUrl) });
     let body: unknown = {};
-    if (path === '/api/evals') body = [{ id: 'eval-1', name: 'Profit study', status: 'completed' }];
+    if (path === '/api/evals' && route.request().method() === 'POST') body = { id: 'eval-1' };
+    else if (path === '/api/evals') body = [{ id: 'eval-1', name: 'Profit study', status: 'completed' }];
     if (path === '/api/history') body = runs;
     if (path === '/api/models') body = { models: ['gpt-6-luna'] };
     if (path === '/api/scenarios') {
@@ -67,4 +69,60 @@ test.describe('Studio workspace navigation', () => {
     await page.getByRole('tab', { name: 'Historical runs' }).click();
     expect(await page.locator('body').evaluate(el => el.scrollWidth <= window.innerWidth)).toBe(true);
   });
+});
+
+test('previews the configured tools and sends the same objectives to both candidates', async ({ page }) => {
+  const { calls } = await pageWithApi(page, 'http://127.0.0.1:3000');
+  await expect(page.locator('#connection-status')).toContainText('Connected');
+  await page.locator('#scenario').selectOption('supervisory-review');
+  await page.locator('#name').fill('Comparison');
+  await page.locator('#prompt').fill('Manage the bank.');
+  await page.getByLabel('Objective', { exact: true }).fill(' Preserve liquidity. ');
+  await page.locator('#add-objective').click();
+  await page.locator('#add-candidate').click();
+  await page.locator('[data-k=model]').first().fill('mock');
+  await page.locator('[data-k=model]').last().fill('test-model');
+  await page.locator('[data-k=reasoningEffort]').first().selectOption('high');
+  await page.getByText('Provider & sampling settings').first().click();
+  await page.locator('[data-k=adapter]').first().selectOption('mock');
+  await page.getByText('Instructions & tools', { exact: true }).click();
+  await page.locator('#tool-overrides').fill(JSON.stringify({ get_overview: { description: 'Inspect the bank.' }, get_player_export: { enabled: false } }));
+  await page.locator('#view-prompt').click();
+  await page.locator('#payload-candidate').selectOption('1');
+  const payload = JSON.parse(await page.locator('#prompt-preview').innerText());
+  expect(payload.tools).toContainEqual(expect.objectContaining({ name: 'get_overview', description: 'Inspect the bank.' }));
+  expect(payload.tools).toContainEqual(expect.objectContaining({ name: 'list_help_topics' }));
+  expect(payload.tools).not.toContainEqual(expect.objectContaining({ name: 'get_player_export' }));
+  await page.locator('#close-dialog').click();
+  const saved = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/evals'));
+  await page.locator('#run').click();
+  const definition = parseStudioDefinition((await saved).postDataJSON());
+  expect(definition.scenarioId).toEqual('supervisory-review');
+  expect(definition.objectives).toEqual(['Preserve liquidity.']);
+  expect(composePrompt(definition).text).toEqual(payload.input[2].content);
+  expect(definition.candidates[0]?.reasoningEffort).toBeUndefined();
+  expect(definition.candidates[1]?.apiKeyEnv).toEqual('OPENAI_API_KEY');
+  await expect(page.locator('#details')).toContainText('month 3');
+  expect(calls.filter(url => url.endsWith('/run'))).toEqual(['/api/evals/eval-1/run']);
+});
+
+test('starts the selected draft even when its visible details match an earlier one', async ({ page }) => {
+  const { calls } = await pageWithApi(page);
+  const drafts = ['alpha', 'beta'].map(id => ({ id, name: 'Study', status: 'draft' }));
+  await page.route('http://studio.test/api/evals', route => route.fulfill({ json: drafts }));
+  await page.route(/\/api\/evals\/(alpha|beta)$/, route => route.fulfill({ json: {
+    definition: { name: 'Study', candidates: [{ id: 'mock', label: 'Mock' }], objectives: ['Test goal'] },
+    manifest: { status: 'draft', candidates: [{ candidateId: 'mock', status: 'pending' }] },
+    running: false,
+  } }));
+  await page.reload();
+  await page.getByRole('tab', { name: 'Historical runs' }).click();
+  await page.getByText('Saved Eval definitions', { exact: true }).click();
+  await page.locator('#saved button').first().click();
+  await expect(page.locator('#start-draft')).toBeVisible();
+  const loaded = page.waitForResponse(r => r.url().endsWith('/api/evals/beta'));
+  await page.locator('#saved button').last().click();
+  await loaded;
+  await page.locator('#start-draft').click();
+  await expect.poll(() => calls.filter(path => path.endsWith('/run'))).toEqual(['/api/evals/beta/run']);
 });

@@ -507,3 +507,35 @@ describe('persistent BankSim API service', () => {
     await expect(createBankSimServer({ store: f.store, adminToken: ADMIN_TOKEN, engineVersion: ENGINE_VERSION, buildDigest: 'different-build-digest' })).rejects.toThrow(/active runs pinned/);
   });
 });
+
+it('reserves the entire ILTR ladder, reports weekly awards and replays the close', async () => {
+  const { app } = await fixture();
+  const { runId } = await createRun(app);
+  const token = await issuePlayerToken(app, runId);
+  const get = async (path: string) => {
+    const response = await app.inject({ url: '/api/v1/runs/' + runId + path, headers: auth(token) });
+    expect(response.statusCode).toBe(200);
+    return response.json();
+  };
+  const initial = (await get('/controls')).treasuryLimits.collateralAfterHaircutGbp;
+  const boeFunding = {
+    facility: 'ILTR', strategy: 'frontLoaded', amountGbp: 60e6, spreadBps: 35,
+    amountGbp2: 30e6, spreadBps2: 25, amountGbp3: 10e6, spreadBps3: 20,
+  };
+  const submit = async (expectedRevision: number, type: string, payload: object) => {
+    const result = await command(runId, token, { commandId: 'iltr-' + type, expectedRevision, type, payload });
+    expect(result.json().accepted).toBe(true);
+  };
+  await submit(0, 'update_decisions', { drafts: { boeFunding } });
+  await submit(1, 'queue_transaction', { kind: 'boeFunding' });
+  expect((await get('/controls')).treasuryLimits.collateralAfterHaircutGbp).toBeCloseTo(initial - 100e6, 2);
+  await submit(2, 'advance_time', { months: 1 });
+  const { iltr } = (await get('/reports/report.department.treasury')).data;
+  expect(iltr.received).toBe(100e6);
+  expect(iltr.positions).toHaveLength(1);
+  expect(iltr.history.find((row: { allocated: number }) => row.allocated > 0)).toMatchObject({
+    allocated: 100e6, spreadBps: iltr.positions[0].spreadBps, maturityDate: iltr.positions[0].maturityDate,
+  });
+  const replay = await app.inject({ method: 'POST', url: '/admin/v1/replays', headers: auth(), payload: { runId } });
+  expect(replay.json()).toMatchObject({ replayed: true, matchedSteps: 2, firstDivergence: null });
+});

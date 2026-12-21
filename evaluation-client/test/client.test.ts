@@ -248,7 +248,7 @@ describe('standalone client contracts', () => {
       expect(started.evaluationProvenance).toMatchObject({
         provider: { name: 'BankSim deterministic mock', api: 'deterministic-script', adapter: 'mock', adapterVersion: '1.0.0' },
         model: 'mock-contract-v1', reasoningEffort: null,
-        contextManagementPolicy: 'manual-transcript-windowed-tool-results-v1',
+        contextManagementPolicy: 'manual-transcript-windowed-tool-results-v2',
         runBudget: { maxModelTurns: 10, maxToolCalls: 20, maxNoProgressTurns: 12 },
         tokenBudget: { enforced: false, maxInputTokens: null, maxOutputTokens: null, maxTotalTokens: null },
       });

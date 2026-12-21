@@ -40,3 +40,8 @@ banksim-evaluation-client-*.tgz
 
 # Private server-side scenario data; keep mounted definitions out of source control.
 deploy/private-scenarios/*.json
+
+# Local evaluation runs and private databases
+.banksim-eval/
+*.sqlite3
+*.sqlite3-*

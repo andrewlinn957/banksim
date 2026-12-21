@@ -53,8 +53,8 @@ export interface UsageTotals {
 
 const modelRate = (model: string): ModelRate | undefined => {
   const normalized = model.toLowerCase();
-  const match = Object.keys(RATES).sort((a, b) => b.length - a.length).find((key) => normalized === key || normalized.startsWith(`${key}-`));
-  return match ? RATES[match] : undefined;
+  const base = normalized.replace(/-\d{4}-\d{2}-\d{2}$/, '');
+  return Object.hasOwn(RATES, base) ? RATES[base] : undefined;
 };
 
 const usageFor = (value: unknown): { input: number; cached: number; output: number; reasoning: number } => {
@@ -81,7 +81,9 @@ export const estimateUsageCost = (records: Array<Record<string, unknown>>, defau
     reasoningTokens += usage.reasoning;
     const model = String(entry.returnedModel || entry.requestedModel || defaultModel);
     const rate = modelRate(model);
-    if (!rate) priced = false;
+    const raw = record(entry.usage);
+    if (!rate || !Number.isSafeInteger(raw.input_tokens ?? raw.prompt_tokens) ||
+        !Number.isSafeInteger(raw.output_tokens ?? raw.completion_tokens)) priced = false;
     else estimatedUsd += ((usage.input - usage.cached) * rate.input + usage.cached * rate.cachedInput + usage.output * rate.output) / 1_000_000;
   }
   return { inputTokens, cachedInputTokens, outputTokens, reasoningTokens, estimatedUsd: priced && records.length ? estimatedUsd : null, pricingSource: OPENAI_PRICING_SOURCE, pricingAsOf: OPENAI_PRICING_AS_OF };

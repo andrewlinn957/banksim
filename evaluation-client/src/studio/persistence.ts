@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { StudioDefinition, StudioManifest } from './types.js';
 import { usageForStoredRun } from './pricing.js';
 
@@ -15,7 +15,7 @@ const writeJson = (path: string, value: unknown): void => {
 export const studioRoot = (requested?: string): string => {
   const root = requested || process.env.BANKSIM_EVAL_HOME || join(process.env.HOME || '.', '.banksim-eval');
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  const evalRoot = join(root, 'evals');
+  const evalRoot = resolve(root, 'evals');
   mkdirSync(evalRoot, { recursive: true, mode: 0o700 });
   chmodSync(evalRoot, 0o700);
   return evalRoot;
@@ -30,6 +30,11 @@ export const loadStoredEval = (root: string, id: string): StoredEval => {
   const directory = join(root, safeId(id));
   const definition = JSON.parse(readFileSync(join(directory, 'definition.json'), 'utf8')) as StudioDefinition;
   const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8')) as StudioManifest;
+  if (definition.id !== id || manifest.evalId !== id) throw new Error('Stored Eval ID mismatch');
+  for (const state of manifest.candidates) {
+    // Derive paths from the current root, including after moving a Studio archive.
+    if (state.outputDirectory) state.outputDirectory = join(directory, 'artifacts', safeId(state.candidateId));
+  }
   return { directory, definition, manifest };
 };
 
@@ -82,6 +87,12 @@ export const listStoredRuns = (root: string): Array<Record<string, unknown>> => 
   }).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 };
 
+export const aggregateStatus = (manifest: StudioManifest): StudioManifest['status'] => {
+  const remaining = manifest.candidates.filter((item) => item.status !== 'deleted');
+  if (remaining.every((item) => item.status === 'completed')) return 'completed';
+  return remaining.some((item) => item.status === 'completed') ? 'partial' : 'failed';
+};
+
 export const markStoredCandidateDeleted = (root: string, evalId: string, candidateId: string): void => {
   const stored = loadStoredEval(root, evalId);
   const state = stored.manifest.candidates.find((item) => item.candidateId === candidateId);
@@ -94,13 +105,16 @@ export const markStoredCandidateDeleted = (root: string, evalId: string, candida
   delete state.outputDirectory;
   delete state.result;
   delete state.error;
+  delete state.telemetry;
+  delete state.progressSamples;
+  stored.manifest.status = aggregateStatus(stored.manifest);
   updateStoredEval(stored);
 };
 
 export const saveNewEval = (root: string, definition: StudioDefinition): StoredEval => {
   const directory = join(root, safeId(definition.id));
   if (existsSync(directory)) throw new Error(`Eval ${definition.id} already exists`);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  mkdirSync(directory, { mode: 0o700 });
   const now = new Date().toISOString();
   const manifest: StudioManifest = {
     format: 'banksim-eval-studio', version: 1, evalId: definition.id, createdAt: now, updatedAt: now, status: 'draft',

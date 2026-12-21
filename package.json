@@ -31,7 +31,8 @@
     "audit:verify": "node --import tsx scripts/verify-audit.ts",
     "test:browser": "playwright test",
     "leaderboard:build": "esbuild server/leaderboardMain.ts server/leaderboardWorker.ts --bundle --platform=node --format=esm --target=node24 --packages=external --define:__BANKSIM_PORTABLE_MATH__=true --outdir=dist-server",
-    "leaderboard:start": "node dist-server/leaderboardMain.js"
+    "leaderboard:start": "node dist-server/leaderboardMain.js",
+    "eval:local": "npm run server:build && npm run client:build && node scripts/eval-local.mjs"
   },
   "dependencies": {
     "@fastify/rate-limit": "11.2.2",

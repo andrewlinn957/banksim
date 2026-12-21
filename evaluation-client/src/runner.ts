@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { LoadedConfig, ChatMessage, EvaluationProvenance, FunctionToolDefinition, JsonObject, ModelProvider, ProviderRequest, ProviderResponse, ToolCall } from './types.js';
 import { BankSimApiClient, ApiTransportError, type HttpResult } from './api.js';
 import { applyPlayerToolDefinitionOverrides, buildPlayerTools } from './tools.js';
@@ -25,7 +25,8 @@ import {
 export const CLIENT_VERSION = '0.2.0';
 const CONTEXT_GAP_NOTICE_VERSION = 'resume-gap-note-v1';
 const PROVIDER_GAP_NOTICE_VERSION = 'provider-gap-v1';
-export const CONTEXT_MANAGEMENT_POLICY = 'manual-transcript-windowed-tool-results-v1';
+const LEGACY_CONTEXT_POLICY = 'manual-transcript-windowed-tool-results-v1';
+export const CONTEXT_MANAGEMENT_POLICY = 'manual-transcript-windowed-tool-results-v2';
 
 type RecordValue = Record<string, unknown>;
 const isRecord = (value: unknown): value is RecordValue => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -56,13 +57,15 @@ const safeContents = (value: unknown): string => {
 };
 
 const presentationKeys = new Set(['ariaLabel', 'guiLocation', 'axisLabels', 'currentWidth', 'targetLeft', 'points', 'svg', 'chartPath']);
-const compactValue = (value: unknown): unknown => {
+const compactValue = (value: unknown, path = ''): unknown => {
   if (Array.isArray(value)) {
-    const values = value.slice(0, 6).map(compactValue);
+    // Auction history is chronological. Give the model the latest settlements.
+    const sample = path === 'iltr.history' ? value.slice(-6) : value.slice(0, 6);
+    const values = sample.map(item => compactValue(item));
     return value.length > 6 ? { items_returned: values, items_total: value.length, items_omitted: value.length - values.length, detail_available: true } : values;
   }
   if (!isRecord(value)) return value;
-  return Object.fromEntries(Object.entries(value).filter(([key]) => !presentationKeys.has(key)).map(([key, item]) => [key, compactValue(item)]));
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !presentationKeys.has(key)).map(([key, item]) => [key, compactValue(item, path ? path + '.' + key : key)]));
 };
 
 const compactControls = (value: RecordValue): RecordValue => {
@@ -73,16 +76,47 @@ const compactControls = (value: RecordValue): RecordValue => {
   return { ...value, controls };
 };
 
-const prepareMessagesForProvider = (messages: ChatMessage[]): ChatMessage[] => {
-  let seenToolResults = 0;
-  const keep = new Set<number>();
-  for (let index = messages.length - 1; index >= 0 && seenToolResults < 6; index -= 1) {
-    if (messages[index]?.role === 'tool') { keep.add(index); seenToolResults += 1; }
+const OPENING_MESSAGE_COUNT = 3;
+const MAX_CONTEXT_TURNS = 24;
+const MAX_FULL_TOOL_RESULTS = 6;
+
+const prepareMessagesForProvider = (messages: ChatMessage[], policy: string | undefined): ChatMessage[] => {
+  const legacy = policy === LEGACY_CONTEXT_POLICY;
+  // Keep each assistant message (including Responses reasoning items) with all
+  // its function outputs. Only the provider input is shortened.
+  let turns = 0;
+  let start = OPENING_MESSAGE_COUNT;
+  let fullResults = 0;
+  let firstFullResult = messages.length;
+  for (let index = messages.length - 1; index >= OPENING_MESSAGE_COUNT; index -= 1) {
+    const message = messages[index];
+    if (!legacy && message?.role === 'assistant') {
+      turns += 1;
+      if (turns > MAX_CONTEXT_TURNS) break;
+      if (turns === MAX_CONTEXT_TURNS) start = index;
+    }
+    if (message?.role === 'tool' && fullResults < MAX_FULL_TOOL_RESULTS) {
+      firstFullResult = index;
+      fullResults += 1;
+    }
   }
-  return messages.map((message, index) => {
-    if (message.role !== 'tool' || keep.has(index)) return structuredClone(message);
-    return { ...message, content: '[Earlier read result omitted to save context. Re-read with the matching BankSim player tool if needed.]' };
-  });
+  const context = structuredClone(messages.slice(0, OPENING_MESSAGE_COUNT));
+  if (turns > MAX_CONTEXT_TURNS) {
+    context.push({
+      role: 'system',
+      content: `Only the latest ${MAX_CONTEXT_TURNS} turns are shown. Earlier turns are omitted. Re-read current BankSim information as needed.`,
+    });
+  } else start = OPENING_MESSAGE_COUNT;
+  const omitted = legacy
+    ? '[Earlier read result omitted to save context. Re-read with the matching BankSim player tool if needed.]'
+    : '[Earlier tool result omitted to save context. Re-read current BankSim information if needed.]';
+  for (let index = start; index < messages.length; index += 1) {
+    const message = messages[index]!;
+    context.push(message.role === 'tool' && index < firstFullResult
+      ? { ...message, content: omitted }
+      : structuredClone(message));
+  }
+  return context;
 };
 
 export class EvaluationRunner {
@@ -122,17 +156,31 @@ export class EvaluationRunner {
     const files = openRunFiles(loaded.outputPath, loaded.config.runId, true);
     const state = readRunState(files);
     if (state.prompt.sha256 !== loaded.promptSha256) throw new Error('Prompt file hash differs from the saved attempt; resume with the original prompt file.');
+    const resumable = ['interrupted', 'provider_error', 'provider_timeout', 'budget_exhausted'];
+    if (state.terminalReason === 'server_error' && state.serverStatus === 'active') resumable.push('server_error');
+    if (state.terminalReason && !resumable.includes(state.terminalReason)) {
+      throw new Error(`This attempt is terminal (${state.terminalReason}) and cannot be resumed.`);
+    }
+    if (state.runId !== loaded.config.runId) throw new Error('Saved client state belongs to a different run ID.');
     const previousConfig = asRecord(state.config);
     const nextConfig = publicConfigSnapshot(loaded.config);
     const nextProvenance = evaluationProvenance(loaded, provider);
     const previousProvenance = state.evaluationProvenance;
+    // Continue existing evaluations under their recorded context policy.
+    if (previousProvenance?.contextManagementPolicy === LEGACY_CONTEXT_POLICY) {
+      nextProvenance.contextManagementPolicy = LEGACY_CONTEXT_POLICY;
+    }
     const previousProvider = asRecord(previousConfig.provider);
     const nextProvider = asRecord(nextConfig.provider);
+    if (state.messages[0]?.content !== (loaded.config.systemInstruction ?? PLAYER_PROTOCOL_INSTRUCTIONS) ||
+        (previousConfig.openingBriefingTemplate !== undefined && previousConfig.openingBriefingTemplate !== loaded.config.openingBriefingTemplate)) {
+      throw new Error('System instruction or briefing template differs from the saved attempt.');
+    }
     if (json(previousConfig.serverUrl) !== json(nextConfig.serverUrl) ||
         json(previousConfig.runId) !== json(nextConfig.runId) ||
-        json(previousProvider) !== json(nextProvider) ||
+        !isDeepStrictEqual(previousProvider, nextProvider) ||
         (previousProvenance !== undefined && json({ ...previousProvenance, runBudget: undefined }) !== json({ ...nextProvenance, runBudget: undefined })) ||
-        json(previousConfig.toolDefinitionOverrides ?? {}) !== json(nextConfig.toolDefinitionOverrides ?? {})) {
+        !isDeepStrictEqual(previousConfig.toolDefinitionOverrides ?? {}, nextConfig.toolDefinitionOverrides ?? {})) {
       throw new Error('Server, run ID, provider settings, adapter provenance or player-tool definitions differ from the saved attempt; resume with the original settings.');
     }
     const previousLimits = asRecord(previousConfig.limits);
@@ -142,23 +190,24 @@ export class EvaluationRunner {
       for (const key of ['maxModelTurns', 'maxToolCalls', 'maxNoProgressTurns']) {
         if (finiteNumber(nextLimits[key]) < finiteNumber(previousLimits[key])) throw new Error('Resume limits may be raised, but not lowered, within an attempt.');
       }
-      appendTranscript(files, 'client_budget_extended', { previousLimits, newLimits: nextLimits, version: 'budget-policy-v1' });
+      if (state.assignedLimits && (loaded.config.limits.maxModelTurns > state.assignedLimits.maxModelTurns ||
+          loaded.config.limits.maxToolCalls > state.assignedLimits.maxToolCalls)) {
+        throw new Error("Local limits exceed the run's assigned budget.");
+      }
       state.config = nextConfig;
     }
     nextProvenance.runBudget = structuredClone(loaded.config.limits);
     state.evaluationProvenance ??= nextProvenance;
     if (limitsChanged) state.evaluationProvenance.runBudget = structuredClone(loaded.config.limits);
-    if (state.terminalReason && !['interrupted', 'provider_error', 'budget_exhausted'].includes(state.terminalReason)) {
-      throw new Error(`This attempt is terminal (${state.terminalReason}) and cannot be resumed.`);
-    }
-    if (state.terminalReason) {
-      appendTranscript(files, 'client_resumed', { previousTerminalReason: state.terminalReason });
-      state.terminalReason = null;
-      delete state.endedAt;
-      delete state.outcome;
-    }
+    const previousTerminalReason = state.terminalReason;
+    state.terminalReason = null;
+    delete state.endedAt;
+    delete state.outcome;
     const runner = new EvaluationRunner(loaded, provider, files, state);
     await runner.reconcileAtResume();
+    if (limitsChanged) appendTranscript(files, 'client_budget_extended', { previousLimits, newLimits: nextLimits, version: 'budget-policy-v1' });
+    if (previousTerminalReason) appendTranscript(files, 'client_resumed', { previousTerminalReason });
+    saveRunState(files, state);
     return runner;
   }
 
@@ -166,7 +215,7 @@ export class EvaluationRunner {
     const files = openRunFiles(loaded.outputPath, loaded.config.runId, true);
     const state = readRunState(files);
     if (options.verifyPrompt !== false && state.prompt.sha256 !== loaded.promptSha256) throw new Error('Prompt file hash differs from the saved attempt.');
-    if (state.runId !== loaded.config.runId) throw new Error('Saved client state belongs to a different run ID.');
+    if (state.runId !== loaded.config.runId || state.config.serverUrl !== loaded.config.serverUrl) throw new Error('Saved client state belongs to a different server or run ID.');
     return new EvaluationRunner(loaded, provider, files, state);
   }
 
@@ -260,7 +309,7 @@ export class EvaluationRunner {
     const briefingTemplate = this.loaded.config.openingBriefingTemplate ?? DEFAULT_OPENING_BRIEFING_TEMPLATE;
     this.state.messages = [
       { role: 'system', content: this.loaded.config.systemInstruction ?? PLAYER_PROTOCOL_INSTRUCTIONS },
-      { role: 'user', content: briefingTemplate.replaceAll('{{briefing}}', JSON.stringify(openingBriefing)) },
+      { role: 'user', content: briefingTemplate.replaceAll('{{briefing}}', () => JSON.stringify(openingBriefing)) },
       { role: 'user', content: this.loaded.promptText },
     ];
     appendTranscript(this.files, 'client_run_started', {
@@ -316,6 +365,7 @@ export class EvaluationRunner {
   }
 
   async run(): Promise<ClientRunState> {
+    if (this.state.terminalReason) return this.state;
     if (this.state.pendingProviderRequest && !this.state.pendingProviderResponse) {
       recordGap(this.state, 'provider_response_missing', `Provider request for turn ${this.state.pendingProviderRequest.turnNumber} started but no response was durably recorded; resuming does not assume whether it completed.`);
       appendTranscript(this.files, 'transcript_gap', { ...this.state.transcriptGaps.at(-1)! });
@@ -335,6 +385,10 @@ export class EvaluationRunner {
       }
       if (this.isTerminalServerStatus()) {
         await this.finish(this.state.serverStatus);
+        break;
+      }
+      if (!this.state.pendingProviderResponse && this.state.noProgressTurns >= this.loaded.config.limits.maxNoProgressTurns) {
+        await this.finish('budget_exhausted', { budget: 'maxNoProgressTurns', simulationStep: this.state.simulationStep });
         break;
       }
       if (!this.state.pendingProviderResponse && this.state.modelTurns >= this.loaded.config.limits.maxModelTurns) {
@@ -361,11 +415,12 @@ export class EvaluationRunner {
           break;
         }
 
+        if (this.stopRequested) { await this.finish('interrupted'); break; }
         turnId = randomUUID();
         const turnNumber = this.state.modelTurns + 1;
         const request: ProviderRequest = {
           model: this.loaded.config.provider.model,
-          messages: prepareMessagesForProvider(this.state.messages),
+          messages: prepareMessagesForProvider(this.state.messages, this.state.evaluationProvenance?.contextManagementPolicy),
           tools: structuredClone(this.tools),
           sampling: {
             ...(this.loaded.config.provider.temperature !== undefined ? { temperature: this.loaded.config.provider.temperature } : {}),
@@ -403,11 +458,10 @@ export class EvaluationRunner {
         const eventId = `model-response-${turnId}`;
         if (!hasTranscriptEvent(this.files, eventId)) savePlayerResponse(this.files, this.state, response);
       }
-      const turnNumber = this.state.pendingProviderRequest?.turnNumber ?? this.state.modelTurns;
       delete this.state.pendingProviderResponse;
       delete this.state.pendingProviderRequest;
       if (response.returnedModel && !this.state.providerModels.includes(response.returnedModel)) this.state.providerModels.push(response.returnedModel);
-      if (response.usage) this.state.usageRecords.push({
+      this.state.usageRecords.push({
         turnId, provider: this.state.evaluationProvenance?.provider,
         requestedModel: response.requestedModel, returnedModel: response.returnedModel,
         reasoningEffort: this.state.evaluationProvenance?.reasoningEffort ?? null,
@@ -418,13 +472,6 @@ export class EvaluationRunner {
       if (calls.length === 0) {
         this.state.messages.push(response.message);
         await this.finish('model_finished', { finishReason: response.finishReason });
-        break;
-      }
-      const remainingToolBudget = this.loaded.config.limits.maxToolCalls - this.state.toolCalls;
-      if (calls.length > remainingToolBudget) {
-        this.state.messages.push(response.message);
-        appendTranscript(this.files, 'model_tool_calls_not_executed', { turnId, count: calls.length, remainingBudget: remainingToolBudget });
-        await this.finish('budget_exhausted', { budget: 'maxToolCalls', unexecutedReturnedCalls: calls.length });
         break;
       }
       this.state.pendingToolTurn = {
@@ -503,6 +550,15 @@ export class EvaluationRunner {
   private async processPendingToolTurn(): Promise<void> {
     const pending = this.state.pendingToolTurn;
     if (!pending) return;
+    // Preserve the entire turn if it cannot fit. A later budget extension can
+    // execute these exact calls without leaving orphaned function calls in context.
+    const remainingBudget = this.loaded.config.limits.maxToolCalls - this.state.toolCalls;
+    const required = pending.calls.length - pending.countedCallIds.length;
+    if (required > remainingBudget) {
+      appendTranscript(this.files, 'model_tool_calls_not_executed', { turnId: pending.turnId, count: required, remainingBudget });
+      await this.finish('budget_exhausted', { budget: 'maxToolCalls', unexecutedReturnedCalls: required });
+      return;
+    }
     while (pending.nextToolIndex < pending.calls.length) {
       if (this.stopRequested) {
         await this.finish('interrupted', { pendingTurnId: pending.turnId, nextToolIndex: pending.nextToolIndex });
@@ -531,8 +587,8 @@ export class EvaluationRunner {
           toolResult = await this.executeTool(call, args, pending);
         }
       } catch (error) {
-        if (error instanceof ApiTransportError) {
-          appendTranscript(this.files, 'player_request_uncertain', { turnId: pending.turnId, toolCallId: call.id, toolName: call.function.name, message: error.message });
+        if (error instanceof ApiTransportError || this.state.outstandingCommand) {
+          appendTranscript(this.files, 'player_request_uncertain', { turnId: pending.turnId, toolCallId: call.id, toolName: call.function.name, message: error instanceof Error ? error.message : 'Unknown command error' });
           await this.finish('interrupted', { outstandingCommandId: this.state.outstandingCommand?.commandId ?? null });
           return;
         }
@@ -567,6 +623,11 @@ export class EvaluationRunner {
     const args = asRecord(argsValue);
     const toolCallId = call.id;
     const name = call.function.name;
+    if (!this.tools.some((tool) => tool.function.name === name)) {
+      appendTranscript(this.files, 'unregistered_model_tool_rejected', { turnId: turn.turnId, toolCallId, toolName: name });
+      return { ok: false, error: 'This tool is not enabled in the BankSim player client.' };
+    }
+    if (!isRecord(argsValue)) throw new Error('Tool arguments must be a JSON object');
     switch (name) {
       case 'get_overview': return this.executeReadTool(toolCallId, name, '/agent/overview', undefined, (data) => {
         this.observe(data); this.currentOverview = asRecord(data.agentOverview);
@@ -688,7 +749,7 @@ export class EvaluationRunner {
       appendTranscript(this.files, 'player_command_status_check', {
         commandId: pending.commandId, responseStatus: result.status, responseBody: result.data,
       });
-      if (result.status === 404) {
+      if (result.status === 404 && asRecord(asRecord(result.data).error).code === 'COMMAND_NOT_FOUND') {
         result = await this.api.post('/commands', pending.body);
         appendTranscript(this.files, 'player_command_submitted', {
           commandId: pending.commandId, requestBody: pending.body, responseStatus: result.status, responseBody: result.data,
@@ -712,6 +773,12 @@ export class EvaluationRunner {
       }
     }
     const responseData = asRecord(result.data);
+    const matched = responseData.commandId === pending.commandId;
+    if ((successful(result) && (!matched || typeof responseData.accepted !== 'boolean' || !Number.isSafeInteger(responseData.revision))) ||
+        (responseData.commandId !== undefined && !matched) ||
+        result.status === 404 || (result.status >= 500 && !(matched && responseData.status === 'server_error'))) {
+      throw new ApiTransportError(`Could not verify command ${pending.commandId} (HTTP ${result.status}); resume to reconcile it.`);
+    }
     this.observe(responseData);
     pending.responseStatus = result.status;
     pending.responseBody = result.data;
@@ -727,11 +794,15 @@ export class EvaluationRunner {
     if (this.state.outstandingCommand && !this.state.pendingToolTurn) {
       throw new Error('Saved command has no pending model turn; refusing to issue or discard a mutation.');
     }
-    if (this.state.pendingToolTurn) return;
-    const previousRevision = this.state.revision;
     try {
+      if (this.state.pendingToolTurn) {
+        // Verify server compatibility without advancing our revision past a
+        // command whose outcome still needs to be reconciled by ID.
+        const overview = this.requireRead(await this.read('/agent/overview'), 'Resume overview');
+        this.validateAssignedLimits(overview);
+        return;
+      }
       await this.refreshContextForTurn();
-      if (this.state.revision > previousRevision) saveRunState(this.files, this.state);
     } catch (error) {
       appendTranscript(this.files, 'resume_reconciliation_failed', { message: error instanceof Error ? error.message : 'Unknown error' });
       throw error;

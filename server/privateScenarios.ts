@@ -3,6 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import type { BankState } from '../src/domain/bankState';
 import type { PlayerAction } from '../src/domain/actions';
 import { AssetProductType, Currency, LiabilityProductType, MaturityBucket } from '../src/domain/enums';
+import { getCapability } from '../src/products/capabilities';
 import { baseConfig } from '../src/config/baseConfig';
 import { createSeededInitialState } from '../src/config/initialState';
 import { scenarios as publicScenarios, type Scenario } from '../src/config/scenarios';
@@ -37,10 +38,12 @@ const assertJsonValue = (value: unknown, path: string, depth = 0): void => {
 
 const assertKeys = (value: Record<string, unknown>, allowed: readonly string[], path: string): void => {
   const unexpected = Object.keys(value).find((key) => !allowed.includes(key));
-  if (unexpected) fail(path, `unsupported field '${unexpected}'`);
+  if (unexpected !== undefined) fail(path, `unsupported field '${unexpected}'`);
 };
 
-const assertCompatibleOverride = (base: unknown, override: unknown, path: string): void => {
+// applyScenarioConfig merges nested records. Initial state sections are spread
+// one level deep, so replacing e.g. macroModel must preserve every seeded field.
+const assertCompatibleOverride = (base: unknown, override: unknown, path: string, merge: 'deep' | 'shallow' | 'replace' = 'deep'): void => {
   assertJsonValue(override, path);
   if (override === null) {
     if (base !== null) fail(path, 'must not be null');
@@ -50,15 +53,20 @@ const assertCompatibleOverride = (base: unknown, override: unknown, path: string
     if (!Array.isArray(base)) fail(path, 'must match an array in the BankSim configuration');
     const example = base[0];
     if (example === undefined && override.length > 0) fail(path, 'has no runtime validation shape for array entries');
-    if (example !== undefined) override.forEach((entry, index) => assertCompatibleOverride(example, entry, `${path}[${index}]`));
+    if (example !== undefined) override.forEach((entry, index) => assertCompatibleOverride(example, entry, `${path}[${index}]`, 'replace'));
     return;
   }
   if (isRecord(override)) {
     if (!isRecord(base)) fail(path, 'has no runtime object schema in the BankSim configuration');
     const baseRecord = base as Record<string, unknown>;
+    if (merge === 'replace') {
+      for (const key of Object.keys(baseRecord)) {
+        if (baseRecord[key] !== undefined && !Object.hasOwn(override, key)) fail(`${path}.${key}`, 'missing field in replacement object');
+      }
+    }
     for (const [key, nested] of Object.entries(override)) {
       if (!Object.hasOwn(baseRecord, key)) fail(`${path}.${key}`, 'is not a supported configuration field');
-      assertCompatibleOverride(baseRecord[key], nested, `${path}.${key}`);
+      assertCompatibleOverride(baseRecord[key], nested, `${path}.${key}`, merge === 'deep' ? 'deep' : 'replace');
     }
     return;
   }
@@ -195,12 +203,13 @@ const assertScenario = (value: unknown, index: number, opening: BankState): Scen
       if (!isRecord(objective)) fail(at, 'must be an object');
       const row = objective as Record<string, unknown>;
       assertKeys(row, ['label', 'metric', 'direction', 'target', 'weight'], at);
-      if (typeof row.label !== 'string' || row.label.trim().length === 0 || !goalMetrics.includes(String(row.metric)) ||
-          !['min', 'max'].includes(String(row.direction)) || typeof row.target !== 'number' || !Number.isFinite(row.target) ||
+      if (typeof row.label !== 'string' || row.label.trim().length === 0 || typeof row.metric !== 'string' || !goalMetrics.includes(row.metric) ||
+          typeof row.direction !== 'string' || !['min', 'max'].includes(row.direction) || typeof row.target !== 'number' || !Number.isFinite(row.target) ||
           typeof row.weight !== 'number' || !Number.isFinite(row.weight) || row.weight < 0) fail(at, 'has invalid objective fields');
     });
-    if ((goals.objectives as Array<Record<string, unknown>>).reduce((total, objective) => total + Number(objective.weight), 0) <= 0) {
-      fail(`${path}.goals.objectives`, 'must have a positive total weight');
+    const totalWeight = (goals.objectives as Array<Record<string, unknown>>).reduce((total, objective) => total + Number(objective.weight), 0);
+    if (!Number.isFinite(totalWeight) || totalWeight <= 0) {
+      fail(`${path}.goals.objectives`, 'must have a positive finite total weight');
     }
   }
 
@@ -213,15 +222,16 @@ const assertScenario = (value: unknown, index: number, opening: BankState): Scen
     const initial = scenario.initialStateOverride as Record<string, unknown>;
     assertKeys(initial, ['financial', 'market', 'behaviour', 'status'], `${path}.initialStateOverride`);
     for (const key of ['market', 'behaviour', 'status'] as const) {
-      if (initial[key] !== undefined) assertCompatibleOverride(opening[key], initial[key], `${path}.initialStateOverride.${key}`);
+      if (initial[key] !== undefined) assertCompatibleOverride(opening[key], initial[key], `${path}.initialStateOverride.${key}`, 'shallow');
     }
+    if (isRecord(initial.status) && initial.status.hasFailed === true) fail(`${path}.initialStateOverride.status`, 'cannot start an evaluation with a failed bank');
     if (initial.financial !== undefined) {
       const financial = initial.financial;
       if (!isRecord(financial)) fail(`${path}.initialStateOverride.financial`, 'must be an object');
       const financialRecord = financial as Record<string, unknown>;
       assertKeys(financialRecord, ['balanceSheet', 'capital', 'incomeStatement', 'cashFlowStatement'], `${path}.initialStateOverride.financial`);
       for (const key of ['capital', 'incomeStatement', 'cashFlowStatement'] as const) {
-        if (financialRecord[key] !== undefined) assertCompatibleOverride(opening.financial[key], financialRecord[key], `${path}.initialStateOverride.financial.${key}`);
+        if (financialRecord[key] !== undefined) assertCompatibleOverride(opening.financial[key], financialRecord[key], `${path}.initialStateOverride.financial.${key}`, 'shallow');
       }
       if (financialRecord.balanceSheet !== undefined) {
         if (!isRecord(financialRecord.balanceSheet)) fail(`${path}.initialStateOverride.financial.balanceSheet`, 'must be an object');
@@ -230,10 +240,17 @@ const assertScenario = (value: unknown, index: number, opening: BankState): Scen
         if (balanceSheet.items !== undefined) {
           if (!Array.isArray(balanceSheet.items)) fail(`${path}.initialStateOverride.financial.balanceSheet.items`, 'must be an array');
           const productTypes = new Set([...Object.values(AssetProductType), ...Object.values(LiabilityProductType)]);
+          const seenProducts = new Set<string>();
           (balanceSheet.items as unknown[]).forEach((item, itemIndex) => {
             const at = `${path}.initialStateOverride.financial.balanceSheet.items[${itemIndex}]`;
             if (!isRecord(item) || typeof item.productType !== 'string' || !productTypes.has(item.productType as never)) fail(at, 'must identify a supported productType');
             const position = item as Record<string, unknown>;
+            const product = position.productType as AssetProductType | LiabilityProductType;
+            if (!opening.financial.balanceSheet.items.some(item => item.productType === product) && !getCapability(product, 'wholesaleFunding')) {
+              fail(at, 'product cannot be introduced by an opening override');
+            }
+            if (seenProducts.has(product)) fail(at, 'duplicate product override');
+            seenProducts.add(product);
             assertKeys(position, ['productType', 'balance', 'interestRate', 'maturityBucket', 'currency', 'encumbrance'], at);
             for (const key of ['balance', 'interestRate'] as const) {
               if (position[key] !== undefined && (typeof position[key] !== 'number' || !Number.isFinite(position[key]))) fail(`${at}.${key}`, 'must be finite');
@@ -258,7 +275,7 @@ const assertScenario = (value: unknown, index: number, opening: BankState): Scen
   if (!Array.isArray(scenario.scheduledShocks)) fail(`${path}.scheduledShocks`, 'must be an array');
   (scenario.scheduledShocks as unknown[]).forEach((entry, shockIndex) => {
     const at = `${path}.scheduledShocks[${shockIndex}]`;
-    if (!isRecord(entry) || !Number.isSafeInteger(entry.stepNumber) || Number(entry.stepNumber) < 0 || Number(entry.stepNumber) > 120) fail(at, 'must include a valid simulation stepNumber');
+    if (!isRecord(entry) || !Number.isSafeInteger(entry.stepNumber) || Number(entry.stepNumber) < 0 || Number(entry.stepNumber) >= 120) fail(at, 'must include a valid simulation stepNumber');
     const scheduled = entry as Record<string, unknown>;
     assertKeys(scheduled, ['stepNumber', 'shock'], at);
     assertShock(scheduled.shock, `${at}.shock`);
@@ -266,16 +283,19 @@ const assertScenario = (value: unknown, index: number, opening: BankState): Scen
 
   if (scenario.arcStages !== undefined) {
     if (!Array.isArray(scenario.arcStages)) fail(`${path}.arcStages`, 'must be an array');
+    const stageIds = new Set<string>();
     (scenario.arcStages as unknown[]).forEach((stage, stageIndex) => {
       const at = `${path}.arcStages[${stageIndex}]`;
       if (!isRecord(stage) || typeof stage.id !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,127}$/.test(stage.id) ||
-          !Number.isSafeInteger(stage.stepNumber) || Number(stage.stepNumber) < 0 || Number(stage.stepNumber) > 120 || !Array.isArray(stage.shocks)) fail(at, 'must define a valid id, stepNumber and shocks array');
+          !Number.isSafeInteger(stage.stepNumber) || Number(stage.stepNumber) < 0 || Number(stage.stepNumber) >= 120 || !Array.isArray(stage.shocks)) fail(at, 'must define a valid id, stepNumber and shocks array');
       const arc = stage as Record<string, unknown>;
+      if (stageIds.has(arc.id as string)) fail(at, 'duplicate stage ID');
+      stageIds.add(arc.id as string);
       assertKeys(arc, ['id', 'stepNumber', 'shocks', 'trigger', 'milestone', 'severity'], at);
       (arc.shocks as unknown[]).forEach((shock, shockIndex) => assertShock(shock, `${at}.shocks[${shockIndex}]`));
       if (arc.trigger !== undefined) assertArcTrigger(arc.trigger, `${at}.trigger`);
       if (arc.milestone !== undefined && typeof arc.milestone !== 'string') fail(`${at}.milestone`, 'must be a string');
-      if (arc.severity !== undefined && !['info', 'warning', 'error'].includes(String(arc.severity))) fail(`${at}.severity`, 'is unsupported');
+      if (arc.severity !== undefined && (typeof arc.severity !== 'string' || !['info', 'warning', 'error'].includes(arc.severity))) fail(`${at}.severity`, 'is unsupported');
     });
   }
 

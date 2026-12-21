@@ -13,6 +13,11 @@ const requireText = (value: unknown, field: string): string => {
   if (typeof value !== 'string' || value.trim() === '') throw new Error(`Config field ${field} must be a non-empty string`);
   return value;
 };
+const requireEnvName = (value: unknown, field: string): string => {
+  const name = requireText(value, field);
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`Config field ${field} must be an environment variable name`);
+  return name;
+};
 const requireInteger = (value: unknown, field: string, minimum: number, maximum: number, fallback?: number): number => {
   const actual = value === undefined ? fallback : value;
   if (!Number.isSafeInteger(actual) || (actual as number) < minimum || (actual as number) > maximum) {
@@ -55,6 +60,7 @@ export const parseClientConfig = (value: unknown): ClientConfig => {
   if (!providerRaw || typeof providerRaw !== 'object' || Array.isArray(providerRaw)) throw new Error('Config field provider must be an object');
   const adapter = providerRaw.adapter;
   if (adapter !== 'openai-compatible' && adapter !== 'openai-responses' && adapter !== 'mock') throw new Error('provider.adapter must be openai-compatible, openai-responses or mock');
+  if (adapter === 'openai-responses' && providerRaw.seed !== undefined) throw new Error('The Responses API adapter does not support provider.seed');
   const model = requireText(providerRaw.model, 'provider.model');
   const timeout = requireInteger(providerRaw.requestTimeoutMs, 'provider.requestTimeoutMs', 1000, 600_000, DEFAULT_TIMEOUT_MS);
   const retries = requireInteger(providerRaw.maxProviderRetries, 'provider.maxProviderRetries', 0, 10, DEFAULT_PROVIDER_RETRIES);
@@ -68,10 +74,16 @@ export const parseClientConfig = (value: unknown): ClientConfig => {
   if (providerRaw.providerName !== undefined) provider.providerName = requireText(providerRaw.providerName, 'provider.providerName');
   if (adapter === 'openai-compatible' || adapter === 'openai-responses') {
     provider.baseUrl = validateHttpUrl(requireText(providerRaw.baseUrl, 'provider.baseUrl'), 'provider.baseUrl');
-    if (providerRaw.apiKeyEnv !== undefined) provider.apiKeyEnv = requireText(providerRaw.apiKeyEnv, 'provider.apiKeyEnv');
+    if (providerRaw.apiKeyEnv !== undefined) provider.apiKeyEnv = requireEnvName(providerRaw.apiKeyEnv, 'provider.apiKeyEnv');
   }
 
-  const limitsRaw = (raw.limits && typeof raw.limits === 'object' ? raw.limits : {}) as Record<string, unknown>;
+  if (raw.limits !== undefined && (!raw.limits || typeof raw.limits !== 'object' || Array.isArray(raw.limits))) {
+    throw new Error('Config field limits must be an object');
+  }
+  const limitsRaw = (raw.limits ?? {}) as Record<string, unknown>;
+  for (const key of Object.keys(limitsRaw)) {
+    if (!Object.hasOwn(DEFAULT_LIMITS, key)) throw new Error(`Unknown config field limits.${key}`);
+  }
   const limits: RunLimits = {
     maxModelTurns: requireInteger(limitsRaw.maxModelTurns, 'limits.maxModelTurns', 1, 1_000_000, DEFAULT_LIMITS.maxModelTurns),
     maxToolCalls: requireInteger(limitsRaw.maxToolCalls, 'limits.maxToolCalls', 1, 5_000_000, DEFAULT_LIMITS.maxToolCalls),
@@ -84,7 +96,7 @@ export const parseClientConfig = (value: unknown): ClientConfig => {
   return {
     serverUrl: validateHttpUrl(requireText(raw.serverUrl, 'serverUrl'), 'serverUrl'),
     runId: requireText(raw.runId, 'runId'),
-    playerTokenEnv: requireText(raw.playerTokenEnv, 'playerTokenEnv'),
+    playerTokenEnv: requireEnvName(raw.playerTokenEnv, 'playerTokenEnv'),
     provider,
     ...(systemInstruction !== undefined ? { systemInstruction } : {}),
     ...(openingBriefingTemplate !== undefined ? { openingBriefingTemplate } : { openingBriefingTemplate: DEFAULT_OPENING_BRIEFING_TEMPLATE }),
@@ -142,6 +154,8 @@ export const publicConfigSnapshot = (config: ClientConfig) => ({
     requestTimeoutMs: config.provider.requestTimeoutMs,
     maxProviderRetries: config.provider.maxProviderRetries,
   },
+  ...(config.systemInstruction !== undefined ? { systemInstruction: config.systemInstruction } : {}),
+  openingBriefingTemplate: config.openingBriefingTemplate,
   promptFile: config.promptFile,
   limits: config.limits,
   toolDefinitionOverrides: config.toolDefinitionOverrides,

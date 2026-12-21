@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import type { PlayerSessionState } from '../src/application/playerSession';
 import { canonicalBankStateJson, decodePlayerSessionState, encodePlayerSessionState } from '../src/application/sessionCodec';
 
@@ -50,6 +51,14 @@ export interface StoredCommand {
   totalMonths: number;
   responseJson: string | null;
 }
+
+// SQLite retains the BLOB storage class for bound buffers even in the existing
+// TEXT column. Legacy checkpoints are plain text and require no migration.
+const compressCheckpoint = (sessionJson: string) => gzipSync(sessionJson, { level: 1 });
+const decodeCheckpoint = (row: Record<string, unknown>) => {
+  if (Buffer.isBuffer(row.session_json)) row.session_json = gunzipSync(row.session_json).toString('utf8');
+  return row;
+};
 
 const nowIso = () => new Date().toISOString();
 const json = (value: unknown) => JSON.stringify(value);
@@ -151,11 +160,12 @@ export class EvaluationStore {
   createRun(runId: string, session: PlayerSessionState, manifest: RunManifest) {
     const timestamp = nowIso();
     const sessionJson = encodePlayerSessionState(session);
+    const checkpoint = compressCheckpoint(sessionJson);
     const insert = this.db.transaction(() => {
       this.db.prepare(`INSERT INTO runs(run_id,status,revision,engine_version,session_json,manifest_json,created_at,updated_at,stop_reason)
         VALUES(?,?,?,?,?,?,?,?,NULL)`).run(runId, session.status, session.revision, manifest.engineVersion, sessionJson, json(manifest), timestamp, timestamp);
       this.db.prepare(`INSERT INTO checkpoints(run_id,step,revision,state_hash,session_json,created_at) VALUES(?,?,?,?,?,?)`)
-        .run(runId, session.bankState.time.step, session.revision, hashBankState(session.bankState), sessionJson, timestamp);
+        .run(runId, session.bankState.time.step, session.revision, hashBankState(session.bankState), checkpoint, timestamp);
       this.appendAuditRecord(runId, 'run_created', { manifest, openingStep: session.bankState.time.step }, timestamp);
     });
     insert();
@@ -287,12 +297,13 @@ export class EvaluationStore {
   commitMonth(args: { runId: string; session: PlayerSessionState; commandId: string; completedMonths: number; audit: unknown }) {
     const timestamp = nowIso();
     const sessionJson = encodePlayerSessionState(args.session);
+    const checkpoint = compressCheckpoint(sessionJson);
     const commit = this.db.transaction(() => {
       this.db.prepare('UPDATE runs SET status=?,revision=?,session_json=?,updated_at=?,stop_reason=? WHERE run_id=?')
         .run(args.session.status, args.session.revision, sessionJson, timestamp, args.session.stopReason ?? null, args.runId);
       this.db.prepare(`INSERT INTO checkpoints(run_id,step,revision,state_hash,session_json,created_at) VALUES(?,?,?,?,?,?)
         ON CONFLICT(run_id,step) DO UPDATE SET revision=excluded.revision,state_hash=excluded.state_hash,session_json=excluded.session_json,created_at=excluded.created_at`)
-        .run(args.runId, args.session.bankState.time.step, args.session.revision, hashBankState(args.session.bankState), sessionJson, timestamp);
+        .run(args.runId, args.session.bankState.time.step, args.session.revision, hashBankState(args.session.bankState), checkpoint, timestamp);
       this.db.prepare('UPDATE commands SET completed_months=?,updated_at=? WHERE run_id=? AND command_id=?')
         .run(args.completedMonths, timestamp, args.runId, args.commandId);
       this.appendAuditRecord(args.runId, 'month_closed', args.audit, timestamp);
@@ -348,6 +359,14 @@ export class EvaluationStore {
       .run(runId, next.next, kind, json(payload), timestamp);
   }
 
+  lastMonthClose(runId: string) {
+    const row = this.db.prepare("SELECT payload_json FROM audit_records WHERE run_id=? AND kind='month_closed' ORDER BY sequence DESC LIMIT 1")
+      .get(runId) as { payload_json: string } | undefined;
+    return row ? JSON.parse(row.payload_json) as {
+      commandId: string; monthIndex: number; events: unknown[]; attribution: unknown; executions: unknown;
+    } : undefined;
+  }
+
   pendingAdvanceCommands(): StoredCommand[] {
     return (this.db.prepare("SELECT * FROM commands WHERE status='running' ORDER BY created_at").all() as Record<string, unknown>[]).map((raw) => ({
       runId: String(raw.run_id), commandId: String(raw.command_id), bodyHash: String(raw.body_hash),
@@ -358,7 +377,20 @@ export class EvaluationStore {
   }
 
   listCheckpoints(runId: string) {
-    return this.db.prepare('SELECT step,revision,state_hash,session_json,created_at FROM checkpoints WHERE run_id=? ORDER BY step').all(runId) as Array<Record<string, unknown>>;
+    const rows = this.db.prepare<[string], Record<string, unknown>>(
+      'SELECT step,revision,state_hash,session_json,created_at FROM checkpoints WHERE run_id=? ORDER BY step',
+    ).iterate(runId);
+    return Array.from(rows, decodeCheckpoint);
+  }
+
+  listCheckpointIndex(runId: string) {
+    // CASE keeps all later snapshots in SQLite, including for legacy databases.
+    return this.db.prepare<[string, string], Record<string, unknown>>(`
+      SELECT step, revision, state_hash,
+        CASE WHEN step=(SELECT MIN(step) FROM checkpoints WHERE run_id=?) THEN session_json END AS session_json,
+        created_at
+      FROM checkpoints WHERE run_id=? ORDER BY step
+    `).all(runId, runId).map(decodeCheckpoint);
   }
 
   listAuditRecords(runId: string) {

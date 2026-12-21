@@ -86,7 +86,7 @@ Press `Ctrl+C` to ask the runner to stop at a safe boundary. A command whose HTT
 
 ## Model context policy
 
-`banksim-player-protocol-v5-static-tools` contains the required player-tool and protocol instructions, including the rule that definitions stay fixed while tool results carry live bank state. The runner retains the canonical transcript locally and manually constructs each request; it replaces older tool-result bodies beyond the most recent six with explicit re-fetch notices. `resume-gap-note-v1` marks an unmatched server revision and `provider-gap-v1` marks a missing provider response. No scratchpad or hidden reasoning is requested or claimed as captured.
+`banksim-player-protocol-v5-static-tools` contains the required player-tool and protocol instructions, including the rule that definitions stay fixed while tool results carry live bank state. The runner retains the canonical transcript locally. New provider requests keep the opening messages, the latest 24 complete assistant turns and six full tool results. Older results in that window carry a re-fetch notice. `resume-gap-note-v1` marks an unmatched server revision and `provider-gap-v1` marks a missing provider response. No scratchpad or hidden reasoning is requested or claimed as captured.
 
 ## VS Code
 

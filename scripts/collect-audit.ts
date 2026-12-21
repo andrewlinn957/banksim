@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import {
   createJoinedAuditBundle,
   parseClientTranscript,
@@ -9,7 +9,7 @@ import {
   type ServerAuditExport,
 } from '../server/auditBundle';
 
-const usage = 'Usage: npm run audit:collect -- <server-url> <run-id> <client-run-directory|-> <output.json>';
+const usage = 'Usage: npm run audit:collect -- <server-url> <run-id> <client-run-directory|-> <output.json|output.json.gz>';
 const [, , serverUrlArg, runId, clientDirectoryArg, outputArg] = process.argv;
 if (!serverUrlArg || !runId || !clientDirectoryArg || !outputArg) throw new Error(usage);
 
@@ -22,7 +22,9 @@ if (!['https:', ...(localHosts.has(baseUrl.hostname) ? ['http:'] : [])].includes
   throw new Error('Audit collection requires HTTPS except for a local loopback server');
 }
 if (baseUrl.username || baseUrl.password || baseUrl.search || baseUrl.hash) throw new Error('Server URL must not contain credentials, a query or a fragment');
-const exportUrl = new URL(`/admin/v1/runs/${encodeURIComponent(runId)}/export`, baseUrl);
+const exportUrl = new URL(baseUrl);
+exportUrl.pathname = exportUrl.pathname.replace(/\/+$/, '') + `/admin/v1/runs/${encodeURIComponent(runId)}/export`;
+exportUrl.searchParams.set('checkpointMode', 'state-hashes');
 const response = await fetch(exportUrl, {
   headers: { authorization: `Bearer ${adminToken}`, accept: 'application/json' },
   redirect: 'error', signal: AbortSignal.timeout(120_000),
@@ -40,12 +42,13 @@ const optionalJson = (path: string): unknown | undefined => existsSync(path) ? J
 const client: ClientAuditSource = { rawTranscript: null, records: [], note: 'No client run directory was supplied.' };
 if (clientDirectoryArg !== '-') {
   const directory = resolve(clientDirectoryArg);
+  if (!existsSync(directory) || !statSync(directory).isDirectory()) throw new Error('Missing client run directory. Use - for a server-only audit.');
   const transcriptPath = resolve(directory, 'transcript.jsonl');
   const statePath = resolve(directory, 'client-state.json');
   const summaryPath = resolve(directory, 'client-run.json');
   const playerExportPath = resolve(directory, 'player-export.json');
   if (existsSync(transcriptPath)) {
-    client.rawTranscript = readFileSync(transcriptPath, 'utf8');
+    client.rawTranscript = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(transcriptPath));
     const parsed = parseClientTranscript(client.rawTranscript);
     client.records = parsed.records;
     client.transcriptParseErrors = parsed.errors;
@@ -63,7 +66,8 @@ bundle.verification = verifyJoinedAuditBundle(bundle);
 const outputPath = resolve(outputArg);
 mkdirSync(dirname(outputPath), { recursive: true, mode: 0o700 });
 const temporaryPath = `${outputPath}.${process.pid}.tmp`;
-writeFileSync(temporaryPath, `${JSON.stringify(bundle, null, 2)}\n`, { mode: 0o600 });
+const json = `${JSON.stringify(bundle)}\n`;
+writeFileSync(temporaryPath, outputPath.endsWith('.gz') ? gzipSync(json) : json, { mode: 0o600, flag: 'wx' });
 renameSync(temporaryPath, outputPath);
 process.stdout.write(`${JSON.stringify({
   outputPath,
@@ -75,4 +79,4 @@ process.stdout.write(`${JSON.stringify({
   firstDivergence: bundle.verification.replay.firstDivergence,
   integrityIssues: bundle.verification.integrityIssues,
 }, null, 2)}\n`);
-if (!bundle.verification.replay.replayed || bundle.verification.integrityIssues.length > 0) process.exitCode = 2;
+if (!bundle.verification.verified) process.exitCode = 2;
