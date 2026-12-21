@@ -1,4 +1,6 @@
-import { boeHaircut, requiredBoePledge } from './boeCollateral';
+import { runIltr, resetIltrRates } from './iltr';
+import type { IltrResult } from '../domain/bankState';
+import { boeProduct, levelACollateral, boeHaircut, requiredBoePledge } from './boeCollateral';
 import { distributionLimit } from './distributionLimit';
 import { simulationMath } from './portableMath';
 import { recogniseSecurityImpairment } from './securityImpairment';
@@ -127,6 +129,7 @@ const createDispatcher = <T extends { type: string }, C>(
  * Handlers mutate `state` in-place and push descriptive entries into `events`.
  */
 interface ActionContext {
+  iltrOrder?: DrawBoeFundingAction;
   state: BankState;
   config: SimulationConfig;
   events: SimulationEvent[];
@@ -170,7 +173,11 @@ const actionHandlers: ActionHandlerMap = {
     settleCapitalMarketsBookbuild(ctx.state, ctx.config, book, ctx.events);
     ctx.executions.capitalMarkets.push({ kind: 'capitalMarkets', ...book });
   },
-  drawBoeFunding: (action: DrawBoeFundingAction, ctx) => { applyBoeFunding(ctx.state,ctx.config,action.facility,action.amount,ctx.events); },
+  drawBoeFunding: (action: DrawBoeFundingAction, ctx) => {
+    if (action.facility === 'STR') applyBoeFunding(ctx.state, ctx.config, action.amount, ctx.events);
+    else if (ctx.iltrOrder) ctx.events.push(createEvent('warning', 'Only one ILTR ladder per turn.'));
+    else ctx.iltrOrder = action;
+  },
   setMortgagePolicy: (action: SetMortgagePolicyAction, ctx) => { ctx.state.behaviour.mortgagePolicy={maxLtv:clamp(action.maxLtv,.5,.95),fixedPeriodMonths:Math.max(12,Math.round(action.fixedPeriodMonths))}; ctx.events.push(createEvent('info',`Mortgage policy: max LTV ${(ctx.state.behaviour.mortgagePolicy.maxLtv*100).toFixed(0)}%, fixed ${ctx.state.behaviour.mortgagePolicy.fixedPeriodMonths}m`)); },
   setTermDepositPolicy: (action: SetTermDepositPolicyAction, ctx) => { ctx.state.behaviour.termDepositTenorMonths=Math.max(6,Math.round(action.tenorMonths)); },
   setUnderwriting: (action: SetUnderwritingAction, ctx) => {
@@ -789,9 +796,9 @@ const settleCapitalMarketsBookbuild = (
 // Earlier saves only tracked the aggregate pledge, which may already have
 // shrunk with gilt redemptions. Restore cover before players can sell or draw.
 const restoreBoePledges = (state: BankState, config: SimulationConfig) => {
-  const loans = state.fundingLadders[LiabilityProductType.BankOfEnglandFunding];
+  const loans = state.fundingLadders[boeProduct];
   if (!loans?.some(loan => loan.pledgedGilts === undefined)) return;
-  const gilts = findItem(state.financial.balanceSheet, AssetProductType.Gilts);
+  const gilts = findItem(state.financial.balanceSheet, levelACollateral);
   if (!gilts) return;
   // Keep a larger recorded aggregate if an earlier haircut was stricter.
   const recorded = gilts.encumbrance.encumberedAmount;
@@ -805,9 +812,9 @@ const restoreBoePledges = (state: BankState, config: SimulationConfig) => {
 // surviving drawings to replacement gilts after redemption. If there are too
 // few gilts, repay the uncovered fraction of each drawing with cash.
 const settleBoeCollateral = (state: BankState, events: SimulationEvent[]) => {
-  const product = LiabilityProductType.BankOfEnglandFunding;
+  const product = boeProduct;
   const loans = state.fundingLadders[product];
-  const gilts = findItem(state.financial.balanceSheet, AssetProductType.Gilts);
+  const gilts = findItem(state.financial.balanceSheet, levelACollateral);
   const line = findItem(state.financial.balanceSheet, product);
   if (!loans?.length || !gilts || !line) return;
   const required = loans.reduce((sum, loan) => sum + loan.pledgedGilts!, 0);
@@ -832,19 +839,21 @@ const settleBoeCollateral = (state: BankState, events: SimulationEvent[]) => {
   }
 };
 
-const applyBoeFunding = (state: BankState, config: SimulationConfig, facility: 'STR'|'ILTR', amount: number, events: SimulationEvent[]): void => {
+const applyBoeFunding = (state: BankState, config: SimulationConfig, amount: number, events: SimulationEvent[], award?: IltrResult): void => {
+  const facility = award ? 'ILTR' : 'STR';
   const requested = Math.max(0, amount);
   if (!requested) return;
   const cash = findItem(state.financial.balanceSheet, AssetProductType.CashReserves);
-  const gilts = findItem(state.financial.balanceSheet, AssetProductType.Gilts);
+  const gilts = findItem(state.financial.balanceSheet, levelACollateral);
   if (!cash || !gilts) return;
 
   const policy = config.behaviour.boeFunding;
   const haircut = boeHaircut(state, config);
   const unencumbered = Math.max(0, gilts.balance - (gilts.encumbrance?.encumberedAmount ?? 0));
   const collateralCapacity = unencumbered * (1 - haircut);
-  const leverageCapacity = debtFundingHeadroom(state, config);
-  const executable = Math.min(requested, collateralCapacity, leverageCapacity);
+  const leverageCapacity = award ? Infinity : debtFundingHeadroom(state, config);
+  // Weekly awards already include net settlement capacity for same-day maturities.
+  const executable = award ? award.allocated : Math.min(requested, collateralCapacity, leverageCapacity);
 
   if (executable <= 0) {
     const reason = collateralCapacity <= 0
@@ -863,17 +872,19 @@ const applyBoeFunding = (state: BankState, config: SimulationConfig, facility: '
   }
 
   const tenor = facility === 'STR' ? (policy?.strTenorMonths ?? 1) : (policy?.iltrTenorMonths ?? 6);
-  const spread = (facility === 'STR' ? (policy?.strSpreadBps ?? 0) : (policy?.iltrSpreadBps ?? 3)) / 10000;
+  const spread = (award?.spreadBps ?? policy?.strSpreadBps ?? 0) / 10000;
   const rate = Math.max(0, state.market.baseRate + spread);
   const line = ensureLineItem(
     state,
     BalanceSheetSide.Liability,
-    LiabilityProductType.BankOfEnglandFunding,
-    'Bank of England Secured Funding',
+    boeProduct,
+    PRODUCTS[boeProduct].label,
     rate,
     config,
   );
-  genericFundingBuckets(state, LiabilityProductType.BankOfEnglandFunding).push({
+  genericFundingBuckets(state, boeProduct).push({
+    facility,
+    ...(award && { settlementDate: award.settlementDate, maturityDate: award.maturityDate, spreadBps: award.spreadBps }),
     tenorMonths: tenor,
     monthsToMaturity: tenor,
     notional: executable,
@@ -885,10 +896,7 @@ const applyBoeFunding = (state: BankState, config: SimulationConfig, facility: '
   cash.balance += executable;
 
   gilts.encumbrance ??= { encumberedAmount: 0 };
-  gilts.encumbrance.encumberedAmount = Math.min(
-    gilts.balance,
-    (gilts.encumbrance.encumberedAmount ?? 0) + executable / (1 - haircut),
-  );
+  gilts.encumbrance.encumberedAmount += executable / (1 - haircut);
   gilts.encumbrance.remainingMonths = Math.max(gilts.encumbrance.remainingMonths ?? 0, tenor);
   events.push(createEvent(
     'info',
@@ -897,12 +905,17 @@ const applyBoeFunding = (state: BankState, config: SimulationConfig, facility: '
   ));
 };
 
+const settleAuctions = (state: BankState, config: SimulationConfig, events: SimulationEvent[], order?: DrawBoeFundingAction) =>
+  runIltr(state, config, order, events,
+    award => applyBoeFunding(state, config, award.allocated, events, award),
+    amount => applyCashOutflowOrFail(state, amount, events));
+
 const stepContractualRetailFunding = (state: BankState, config: SimulationConfig, dtMonths: number, events: SimulationEvent[]): void => {
   const capitalMarketsContractualProducts = productTypesWithCapability('capitalMarketsFunding')
     .filter(productType => !hasCapability(productType, 'wholesaleFunding'));
   const products: ProductType[] = [
     LiabilityProductType.RetailTermDeposits,
-    LiabilityProductType.BankOfEnglandFunding,
+    boeProduct,
     ...capitalMarketsContractualProducts,
   ];
   for (const productType of products) {
@@ -912,6 +925,8 @@ const stepContractualRetailFunding = (state: BankState, config: SimulationConfig
     const before = buckets.reduce((sum, bucket) => sum + bucket.notional, 0);
     const keep: ContractualMaturityBucket[] = [];
     for (const bucket of buckets) {
+      // Weekly contracts have already settled on their actual dates.
+      if (productType === boeProduct && bucket.maturityDate) { keep.push(bucket); continue; }
       const monthsToMaturity = bucket.monthsToMaturity - dtMonths;
       if (monthsToMaturity <= 0) matured += Math.max(0, bucket.notional);
       else keep.push({ ...bucket, monthsToMaturity });
@@ -924,11 +939,11 @@ const stepContractualRetailFunding = (state: BankState, config: SimulationConfig
     if (PRODUCTS[productType].regulatory.capital === 'tier2OwnFunds') {
       state.financial.capital.tier2 = Math.max(0, (state.financial.capital.tier2 ?? 0) - paid);
     }
-    if (productType === LiabilityProductType.BankOfEnglandFunding && paid < matured) {
+    if (productType === boeProduct && paid < matured) {
       // A failed bank still owes unpaid principal and cannot release its pledge.
       const unpaid = 1 - paid / matured;
       for (const bucket of buckets) {
-        if (bucket.monthsToMaturity <= dtMonths) keep.push({
+        if (!bucket.maturityDate && bucket.monthsToMaturity <= dtMonths) keep.push({
           ...bucket, monthsToMaturity: 0, notional: bucket.notional * unpaid,
           pledgedGilts: bucket.pledgedGilts! * unpaid,
         });
@@ -1310,12 +1325,12 @@ export const applyShocks = (
  *
  * This is where the user actively manages the balance sheet (repricing, funding, asset trades).
  */
-export const applyActions = (
+const dispatchPeriodActions = (
   state: BankState,
   config: SimulationConfig,
   actions: PlayerAction[],
-  events: SimulationEvent[]
-): StepExecutionResult => {
+  events: SimulationEvent[],
+) => {
   ensureFundingLadders(state, config);
   const executions = createEmptyStepExecutionResult();
   const at1CouponModeForPeriod = actions.reduce<'auto' | 'pay' | 'skip'>(
@@ -1332,6 +1347,14 @@ export const applyActions = (
     }
     dispatchAction(action, actionContext);
   });
+  return { executions, iltrOrder: actionContext.iltrOrder };
+};
+
+export const applyActions = (
+  state: BankState, config: SimulationConfig, actions: PlayerAction[], events: SimulationEvent[],
+): StepExecutionResult => {
+  const { executions, iltrOrder } = dispatchPeriodActions(state, config, actions, events);
+  if (iltrOrder) settleAuctions(state, config, events, iltrOrder);
   return executions;
 };
 
@@ -2594,7 +2617,8 @@ export const createSimulationEngine = (): SimulationEngine => {
           fvociOciMovement: 0,
           nonCashAdjustmentsByProduct: {},
         };
-    const actionExecutions = applyActions(state, activeConfig, actions, events);
+    const { executions: actionExecutions, iltrOrder } = dispatchPeriodActions(state, activeConfig, actions, events);
+    const timing = settleAuctions(state, activeConfig, events, iltrOrder);
     // Do not automatically re-apply treasury allocation here. If the player takes no treasury
     // action, cash and gilts retain the consequences of ordinary balance-sheet flows.
     stepCompetitorReaction(state, activeConfig, dtMonths, events);
@@ -2680,6 +2704,13 @@ export const createSimulationEngine = (): SimulationEngine => {
     }
     applyContractualAssetTrades(inputState, state, actionExecutions.assetTrades);
     const accruals = accruePnL(state, dtYears);
+    if (timing.fundingExpense || timing.reserveIncome) {
+      const reserves = AssetProductType.CashReserves;
+      accruals.interestIncome += timing.reserveIncome;
+      accruals.interestExpense += timing.fundingExpense;
+      accruals.interestIncomeByProduct[reserves] = (accruals.interestIncomeByProduct[reserves] ?? 0) + timing.reserveIncome;
+      accruals.interestExpenseByProduct[boeProduct] = (accruals.interestExpenseByProduct[boeProduct] ?? 0) + timing.fundingExpense;
+    }
     const settleAssetMaturities = prepareContractualAssetMaturities(state, dtMonths, securitiesValuation);
     const hedgeCarry = featureFlags.irrbbHedges ? stepHedges(state, activeConfig, dtMonths, dtYears, events) : 0;
     if (featureFlags.irrbbHedges) {
@@ -2860,6 +2891,7 @@ export const createSimulationEngine = (): SimulationEngine => {
       }
     }
     advanceUkMarketState(state.market, dtMonths);
+    resetIltrRates(state);
     // Expose the newly prevailing Bank Rate without changing the closed period's P&L.
     syncFloatingTreasuryAssetRates(state);
 

@@ -145,7 +145,10 @@ const controlValues = (session: PlayerSessionState) => {
   const parsed = parseActionFormInputs(session.actionForm, { capitalMarketsArea: session.capitalMarketsDraftArea ?? undefined, bankState: session.bankState });
   const fields = Object.keys(session.actionForm) as ActionFormField[];
   return Object.fromEntries(fields.map((field) => {
-    if (field === 'capitalMarketsTargetAmount' || field === 'giltTradeAmount' || field === 'boeFundingAmount' || field === 'hedgeNotional') {
+    if (field === 'boeFundingAmount' || field === 'iltrAmount2' || field === 'iltrAmount3') {
+      return [field, parsed.values[field] ?? null];
+    }
+    if (field === 'capitalMarketsTargetAmount' || field === 'giltTradeAmount' || field === 'hedgeNotional') {
       const raw = session.actionForm[field];
       const number = Number(raw.replace(/,/g, ''));
       return [field, raw.trim() !== '' && Number.isFinite(number) ? number : null];
@@ -202,6 +205,7 @@ const controlDefinitions = (session: PlayerSessionState, maxAdvanceMonths: numbe
     },
     treasuryLimits: {
       unencumberedGiltsGbp: limits.unencumberedGilts,
+      collateralAfterHaircutGbp: limits.collateralAfterHaircut,
       maxGiltSaleGbp: limits.maxGiltSaleAmount,
       maxBoeFundingGbp: limits.maxBoeFundingAmount,
       calculationConfig: 'Session configuration and queued transactions, matching the GUI Treasury ticket',

@@ -57,13 +57,15 @@ const safeContents = (value: unknown): string => {
 };
 
 const presentationKeys = new Set(['ariaLabel', 'guiLocation', 'axisLabels', 'currentWidth', 'targetLeft', 'points', 'svg', 'chartPath']);
-const compactValue = (value: unknown): unknown => {
+const compactValue = (value: unknown, path = ''): unknown => {
   if (Array.isArray(value)) {
-    const values = value.slice(0, 6).map(compactValue);
+    // Auction history is chronological. Give the model the latest settlements.
+    const sample = path === 'iltr.history' ? value.slice(-6) : value.slice(0, 6);
+    const values = sample.map(item => compactValue(item));
     return value.length > 6 ? { items_returned: values, items_total: value.length, items_omitted: value.length - values.length, detail_available: true } : values;
   }
   if (!isRecord(value)) return value;
-  return Object.fromEntries(Object.entries(value).filter(([key]) => !presentationKeys.has(key)).map(([key, item]) => [key, compactValue(item)]));
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !presentationKeys.has(key)).map(([key, item]) => [key, compactValue(item, path ? path + '.' + key : key)]));
 };
 
 const compactControls = (value: RecordValue): RecordValue => {

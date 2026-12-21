@@ -61,6 +61,9 @@ import { monthsForPlayerAdvance } from './application/playerTime';
 import { SEED_SCHEME_VERSION } from './engine/seedScheme';
 import { useBrowserAutosave } from './ui/browserAutosave';
 import SaveCodeDialog from './components/SaveCodeDialog';
+import { FinishRunDialog, LeaderboardPage } from './components/LeaderboardDialog';
+import { leaderboardAvailable } from './ui/leaderboardClient';
+import { LEADERBOARD_MONTH_LIMIT } from './application/leaderboard';
 
 // Use the same seeded opening as the scenario/replay application layer.
 const initialState = prepareScenarioSession(null).state;
@@ -102,6 +105,22 @@ const App = ({ initialSession, onRestore }: { initialSession?: LoadedBrowserSess
   const [scenarioDefinition, setScenarioDefinition] = useState<Scenario | null>(() => initialSession?.scenarioDefinition ?? scenarios.find(s => s.id === initialSession?.scenarioId) ?? null);
   const [sessionSeed, setSessionSeed] = useState(initialSession?.seed ?? baseConfig.global.initialPortfolioSeed ?? 123456789);
   const [saveDialog, setSaveDialog] = useState<'save' | 'load' | null>(null);
+  const leaderboardHash = () => leaderboardAvailable && window.location.hash === '#leaderboard';
+  const [showLeaderboard, setShowLeaderboard] = useState(leaderboardHash);
+  useEffect(() => {
+    const sync = () => setShowLeaderboard(leaderboardHash());
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
+  useEffect(() => {
+    if (showLeaderboard && clockRunning) clock.pause();
+  }, [showLeaderboard, clockRunning, clock.pause]);
+  const leaveLeaderboard = () => {
+    if (!leaderboardHash()) return;
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    setShowLeaderboard(false);
+  };
+  const [finishRun, setFinishRun] = useState<{restart:boolean; scenario:string | null} | null>(null);
   const [activeTab, setActiveTab] = useState<string>('Boardroom');
   const [regulatoryMetric, setRegulatoryMetric] = useState<RegulatoryMetric>('capital');
   const [reportOriginDepartment, setReportOriginDepartment] = useState<Department|null>(null);
@@ -110,9 +129,9 @@ const App = ({ initialSession, onRestore }: { initialSession?: LoadedBrowserSess
   const [selectedAttributionLine, setSelectedAttributionLine] = useState<AttributionLineSelection | null>(null);
   const [extractStatus, setExtractStatus] = useState<'idle'|'copied'|'failed'>('idle');
   const responsibleDepartment:Department = bankState.risk.riskMetrics.internalCet1Headroom<0 || bankState.risk.riskMetrics.cet1Ratio<=bankState.risk.riskMetrics.cet1Requirement || bankState.risk.riskMetrics.praBufferBreached || bankState.risk.compliance.ownFundsBreached || bankState.risk.riskMetrics.leverageRatio<=Math.max(simConfig.riskLimits.minLeverageRatio,bankState.behaviour.riskAppetite?.leverage??simConfig.riskLimits.minLeverageRatio*1.05) ? 'Capital':'Treasury';
-  const openDepartment = (department: Department) => { setReportOriginDepartment(null); setActiveDepartment(department); setIsActionsOpen(true); setActiveTab('Boardroom'); };
-  const goToBoardroom = () => { setReportOriginDepartment(null); setIsActionsOpen(false); setActiveTab('Boardroom'); };
-  const openReport = (tab: string, metric?: RegulatoryMetric, origin: Department|null = null) => { setIsActionsOpen(false); setReportOriginDepartment(origin); if(tab==='Regulatory'&&metric)setRegulatoryMetric(metric); setActiveTab(tab); };
+  const openDepartment = (department: Department) => { leaveLeaderboard(); setReportOriginDepartment(null); setActiveDepartment(department); setIsActionsOpen(true); setActiveTab('Boardroom'); };
+  const goToBoardroom = () => { leaveLeaderboard(); setReportOriginDepartment(null); setIsActionsOpen(false); setActiveTab('Boardroom'); };
+  const openReport = (tab: string, metric?: RegulatoryMetric, origin: Department|null = null) => { leaveLeaderboard(); setIsActionsOpen(false); setReportOriginDepartment(origin); if(tab==='Regulatory'&&metric)setRegulatoryMetric(metric); setActiveTab(tab); };
 
   const startClock = (months: number) => clock.start(months);
   const pauseClock = () => clock.pause();
@@ -345,9 +364,8 @@ const App = ({ initialSession, onRestore }: { initialSession?: LoadedBrowserSess
     window.setTimeout(() => setExtractStatus('idle'), 2500);
   };
 
-  const handleStartScenario = (scenarioId: string | null = selectedScenarioId, confirmNewGame = false) => {
+  const startNewSession = (scenarioId: string | null) => { leaveLeaderboard();
     pauseClock();
-    if ((confirmNewGame || sessionRevision > 0 || bankState.time.step > stateHistory[0].time.step) && !window.confirm('Start a new game? This replaces your browser autosave. Any existing save codes remain usable.')) return;
     if (bankState.time.step > stateHistory[0].time.step) handleSaveCurrentRun();
     clock.reset();
     setActiveTab('Boardroom');
@@ -378,6 +396,19 @@ const App = ({ initialSession, onRestore }: { initialSession?: LoadedBrowserSess
     setActionForm(prepared.actionForm);
   };
 
+  const eligibleJournal = sparseJournal && sparseJournal.length === currentTimeline.length
+    && sparseJournal.length > 0 && sparseJournal.length <= LEADERBOARD_MONTH_LIMIT ? sparseJournal : undefined;
+  const handleStartScenario = (scenarioId: string | null = selectedScenarioId, confirmNewGame = false) => {
+    pauseClock();
+    if (leaderboardAvailable && currentTimeline.length > 0) {
+      setFinishRun({restart:true, scenario:scenarioId});
+      return;
+    }
+    if ((confirmNewGame || sessionRevision > 0 || currentTimeline.length > 0) &&
+      !window.confirm('Start a new game? This replaces your browser autosave. Any existing save codes remain usable.')) return;
+    startNewSession(scenarioId);
+  };
+
   const openHelpSection = (sectionId: string) => {
     setHelpSectionFocus(sectionId);
     setActiveTab('Help');
@@ -391,14 +422,22 @@ const App = ({ initialSession, onRestore }: { initialSession?: LoadedBrowserSess
         <div className="masthead-actions"><button className="button" onClick={() => handleStartScenario(null, true)}>New game</button><button className="button ghost" onClick={() => void handleExtractRun()}>{extractStatus==='copied'?'Copied JSON':extractStatus==='failed'?'Copy failed':'Export run'}</button><details className="settings-menu"><summary>Settings</summary><div><small role="status" aria-label="Browser autosave">{autosave}</small><button className="button" onClick={() => openSaveDialog('save')}>Generate save code</button><button className="button" onClick={() => openSaveDialog('load')}>Load save code</button><button className="button ghost" onClick={handleSaveCurrentRun}>Save run for comparison</button><button className="button ghost" onClick={()=>openReport('Events')}>Event log</button><button className="button ghost" onClick={()=>openReport('Reconciliations')}>Reconciliations</button><button className="button ghost" onClick={()=>setTheme(t=>t==='light'?'dark':'light')}>Use {theme==='light'?'dark':'light'} theme</button><label className="clock-safety"><input type="checkbox" checked={threeYearPlanEnabled} disabled={!canToggleThreeYearPlan} onChange={e=>setThreeYearPlanMode(e.target.checked)}/>Three-year plan mode</label><label>Speed<select value={clockSpeed} onChange={e=>setClockSpeed(Number(e.target.value))}><option value={1500}>1×</option><option value={450}>3×</option></select></label><label className="clock-safety"><input type="checkbox" checked={safetyPause} onChange={e=>setSafetyPause(e.target.checked)}/>Pause when buffers need attention</label></div></details></div>
       </header>
       {autosave.startsWith('Autosave failed') && <p role="alert" className="browser-save-warning">{autosave}</p>}
+      {finishRun && <FinishRunDialog session={currentPlayerSession} journal={eligibleJournal}
+        cause={bankState.status.hasFailed ? 'bank_failure' : 'retired'} restart={finishRun.restart}
+        onClose={() => setFinishRun(null)} onEnd={() => {
+          if (finishRun.restart) startNewSession(finishRun.scenario);
+          setFinishRun(null);
+        }}/>}
       {saveDialog && <SaveCodeDialog mode={saveDialog} session={currentPlayerSession} sparse={sparseJournal} onClose={() => setSaveDialog(null)} onRestore={restored => { if (window.confirm('Load this game? It replaces your browser autosave.')) onRestore?.(restored); }}/>}
       <FunctionalNavigation
-        activeTab={activeTab}
-        activeDepartment={navigationDepartment}
+        activeTab={showLeaderboard ? 'Leaderboard' : activeTab}
+        showLeaderboard={leaderboardAvailable}
+        activeDepartment={showLeaderboard ? null : navigationDepartment}
         onBoardroom={goToBoardroom}
         onDepartment={openDepartment}
         onReport={openReport}
       />
+      {showLeaderboard ? <LeaderboardPage/> : <>
       <section className="time-console compact-clock" aria-label="Simulation time controls">
        <div className="clock-date"><strong>Year {Math.floor((bankState.time.step-stateHistory[0].time.step)/12)+1} · Q{Math.floor((bankState.time.step-stateHistory[0].time.step)%12/3)+1}</strong><span>{bankState.time.date.toLocaleDateString('en-GB',{month:'short',year:'numeric',timeZone:'UTC'})}</span></div>
        <div className="clock-buttons"><button className="button" onClick={pauseClock} disabled={!clockRunning} aria-label="Pause simulation">Ⅱ Pause</button><label><span className="sr-only">Advance time</span><select aria-label="Advance time" value={runPeriod} disabled={clockRunning} onChange={e=>setRunPeriod(e.target.value as 'month' | 'quarter' | 'year' | 'auto')}><option value="month">One month</option><option value="quarter">To quarter end</option><option value="year">To year end</option><option value="auto">Continuous</option></select></label><button className="button primary" disabled={bankState.status.hasFailed||parsedActionForm.hasErrors||clockRunning} onClick={()=>startClock(runPeriod==='auto'?Infinity:monthsForPlayerAdvance(stateHistory[0].time.step,bankState.time.step,runPeriod))}>▶ Run</button></div>
@@ -413,6 +452,7 @@ const App = ({ initialSession, onRestore }: { initialSession?: LoadedBrowserSess
         <div className="alert danger">
           <div style={{ fontWeight: 700 }}>Your mandate has ended.</div>
           <div className="muted" style={{ marginTop: 6 }}>{failureSummary}</div>
+          {leaderboardAvailable && eligibleJournal && <button className="button" onClick={() => setFinishRun({restart:false, scenario:null})}>Submit failed run</button>}
           <div className="muted" style={{ marginTop: 8 }}>
             <strong>Final metrics:</strong> CET1 {formatPct(bankState.risk.riskMetrics.cet1Ratio)}, Leverage {formatPct(bankState.risk.riskMetrics.leverageRatio)}, LCR {formatPct(bankState.risk.riskMetrics.lcr)}, NSFR {formatPct(bankState.risk.riskMetrics.nsfr)}.
           </div>
@@ -597,6 +637,7 @@ const App = ({ initialSession, onRestore }: { initialSession?: LoadedBrowserSess
         </section>
       )}
 
+      </>}
 
     </div>
   );

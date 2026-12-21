@@ -1,3 +1,4 @@
+import { ILTR_DEFAULTS } from './playerControls';
 import type { PlayerSessionState, BrowserPlayerSession } from './playerSession';
 import type { ReportingState } from '../domain/monthlyReportingRecord';
 import { createMonthlyReportingRecord } from '../presentation/monthlyReporting';
@@ -42,7 +43,10 @@ export const validateBrowserSession = (value: unknown): BrowserPlayerSession => 
       !['active', 'bank_failure'].includes(session.status)) {
     throw new Error('This save is not a compatible public BankSim game.');
   }
-  return session;
+  // Upgrade drafts after archived replay so historical session hashes remain intact.
+  return Object.keys(ILTR_DEFAULTS).every(field => Object.hasOwn(session.actionForm, field))
+    ? session
+    : { ...session, actionForm: { ...ILTR_DEFAULTS, ...session.actionForm } };
 };
 
 export const decodeBrowserSession = (encoded: string): BrowserPlayerSession =>

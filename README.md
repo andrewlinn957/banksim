@@ -176,11 +176,11 @@ BankSim is built with:
 - Chart.js
 - Vitest
 
-The game runs entirely in the browser.
+The simulation runs entirely in the browser. The optional leaderboard and online save codes use separate services.
 
 ## Run locally
 
-Requirements: Node.js 20 or later.
+Requirements: Node.js 24.22.x (see `package.json`).
 
 ```bash
 npm ci
@@ -222,6 +222,25 @@ GitHub Actions runs the fast tests, regression tests, type check and production 
 The browser automatically keeps one active game in IndexedDB, including policies, queued transactions, history and the scenario. Reloading restores it paused. The New game button in the main header replaces that save after confirmation. Save run for comparison and Export run remain separate analysis features.
 
 Optional short online save codes require a separate public save service. See [public save service deployment](deploy/public-saves.md). The GitHub Pages build uses the repository Actions variable `BANKSIM_SAVE_API_URL`; without it online code generation/loading displays an unavailable message. Browser autosave requires no server. Never expose the evaluation API or its database for public saves.
+
+## Optional leaderboard
+
+The leaderboard is off by default. It runs separately from the browser game, online save codes and the evaluation API. To try it locally, install the project's Node.js version (see `package.json`) and run `npm ci`. Start the verifier in one terminal:
+
+```bash
+npm run leaderboard:build
+BANKSIM_LEADERBOARD_DATABASE=./leaderboard.sqlite BANKSIM_LEADERBOARD_ORIGIN=http://127.0.0.1:5173 npm run leaderboard:start
+```
+
+In a second terminal, start the frontend with its local leaderboard proxy enabled:
+
+```bash
+BANKSIM_LEADERBOARD_DEV=1 VITE_BANKSIM_LEADERBOARD_API_URL=/api/leaderboard npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+Open `http://127.0.0.1:5173`. Play at least one month, then choose **New game** to submit a finished run. Runs with a compatible journal of 1–120 months are eligible. The verifier replays the journal and calculates the scores itself. The ranking shows a generated alias, not your player key. Keep the key privately if you want to use the same alias again.
+
+For a hosted build, set `VITE_BANKSIM_LEADERBOARD_API_URL` to a same-origin path such as `/api/leaderboard`. Forward requests under that prefix to the verifier, stripping the prefix so it receives `/v1/results`. Set `BANKSIM_LEADERBOARD_ORIGIN` to the exact public frontend origin, and `BANKSIM_LEADERBOARD_DATABASE` to a dedicated writable SQLite path. The verifier listens on loopback; use matching frontend and verifier versions. A static-only deployment can leave the variable unset. Don't commit the SQLite database or any player keys.
 
 ## Project structure
 

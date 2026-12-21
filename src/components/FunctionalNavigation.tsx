@@ -4,6 +4,7 @@ import './FunctionalNavigation.css';
 
 interface Props {
   activeTab: string;
+  showLeaderboard?: boolean;
   activeDepartment: Department | null;
   onBoardroom: () => void;
   onDepartment: (department: Department) => void;
@@ -34,6 +35,7 @@ const DepartmentButton = ({
 
 export default function FunctionalNavigation({
   activeTab,
+  showLeaderboard,
   activeDepartment,
   onBoardroom,
   onDepartment,
@@ -68,6 +70,7 @@ export default function FunctionalNavigation({
         <span className="functional-nav-label">Review</span>
         <button className={`functional-nav-button ${activeTab === 'Past games' ? 'active' : ''}`} onClick={() => onReport('Past games')}>Past games</button>
         <button className={`functional-nav-button ${activeTab === 'Help' ? 'active' : ''}`} onClick={() => onReport('Help')}>Help</button>
+        {showLeaderboard && <a href="#leaderboard" className={`functional-nav-button leaderboard-link ${activeTab === 'Leaderboard' ? 'active' : ''}`} aria-current={activeTab === 'Leaderboard' ? 'page' : undefined}>Leaderboard</a>}
       </div>
     </nav>
   );

@@ -26,7 +26,7 @@ const effect = (
   key,
   severity,
   spreadBps: Math.max(0, spreadBps),
-  capacityMultiplier: clamp(capacityMultiplier, 0.05, 1),
+  capacityMultiplier: clamp(capacityMultiplier, 0, 1),
   observations,
 });
 
@@ -69,6 +69,7 @@ export const FUNDING_MARKET_CALIBRATION = {
     assetQuality: 120,
     earnings: 70,
     recentIssuance: 180,
+    subordinatedDebt: 250,
     couponReliability: 125,
   },
   capacityPenalty: {
@@ -80,7 +81,13 @@ export const FUNDING_MARKET_CALIBRATION = {
     earnings: 0.25,
     couponReliability: 0.60,
   },
-  minimumCapacityFactor: 0.05,
+  // Investor appetite assumptions. At the upper ratio the book closes
+  // until redemption or growth in the supporting capital restores capacity.
+  subordinatedDebt: {
+    at1: { neutral: 0.15, closure: 0.65 },
+    tier2: { neutral: 0.25, closure: 1 },
+  },
+  closure: { cet1Headroom: -0.02, leverageHeadroom: -0.01, lcr: 0.6, nsfr: 0.75 },
   minimumViableIssueAmount: 50e6,
 } as const;
 
@@ -98,6 +105,7 @@ const tenorCapacityMultiplier = (
 
 const maximumAvailableTenor = (
   model: FundingMarketModel,
+  remainingIssuerCapacity: number,
   baseCapacityMultiplier: number
 ): number | undefined => {
   const permitted = model.instrument.permittedTenorMonths;
@@ -107,7 +115,6 @@ const maximumAvailableTenor = (
     Math.max(0, model.referenceAmount) *
     Math.max(0, model.instrument.baseCapacityMultiple) *
     baseCapacityMultiplier;
-  const remainingIssuerCapacity = Math.max(0, model.remainingIssuerCapacity ?? Infinity);
   const minimumViable = Math.min(
     FUNDING_MARKET_CALIBRATION.minimumViableIssueAmount,
     Math.max(5e6, Math.max(0, model.referenceAmount) * Math.max(0, model.instrument.baseCapacityMultiple) * 0.15)
@@ -169,7 +176,21 @@ export const calculateFundingMarket = (model: FundingMarketModel): FundingMarket
     c.neutral.marketSeniorSpreadBps,
     c.scale.marketSeniorSpreadBps
   );
-  const recentIssuanceSeverity = clamp(model.recentIssuanceRatio, 0, 2);
+  const recentRatio = Math.max(0, model.recentIssuanceRatio);
+  // Keep spreads responsive above twice the reference amount without letting
+  // a collapsing denominator generate extreme coupons. Capacity uses the full ratio.
+  const recentIssuanceSeverity = recentRatio <= 2 ? recentRatio : 2 + Math.log1p(recentRatio - 2);
+
+  // Taper demand from a breach to a complete loss of access, even for
+  // perpetual instruments where there is no minimum viable tenor.
+  const capitalAccess = clamp(Math.min(
+    1 - f.cet1Headroom / c.closure.cet1Headroom,
+    1 - f.leverageHeadroom / c.closure.leverageHeadroom
+  ), 0, 1);
+  const liquidityAccess = clamp(Math.min(
+    (f.lcr - c.closure.lcr) / (1 - c.closure.lcr),
+    (f.nsfr - c.closure.nsfr) / (1 - c.closure.nsfr)
+  ), 0, 1);
 
   const marketEffect = effect(
     'market',
@@ -182,14 +203,14 @@ export const calculateFundingMarket = (model: FundingMarketModel): FundingMarket
     'capital',
     capitalSeverity,
     capitalSeverity * c.spreadPenaltyBps.capital * sensitivity,
-    1 - capitalSeverity * c.capacityPenalty.capital * sensitivity,
+    capitalAccess * (1 - capitalSeverity * c.capacityPenalty.capital * sensitivity),
     { cet1Headroom: f.cet1Headroom, leverageHeadroom: f.leverageHeadroom }
   );
   const liquidityEffect = effect(
     'liquidity',
     liquiditySeverity,
     liquiditySeverity * c.spreadPenaltyBps.liquidity * sensitivity,
-    1 - liquiditySeverity * c.capacityPenalty.liquidity * sensitivity,
+    liquidityAccess * (1 - liquiditySeverity * c.capacityPenalty.liquidity * sensitivity),
     { lcr: f.lcr, nsfr: f.nsfr }
   );
   const fundingStructureEffect = effect(
@@ -221,8 +242,8 @@ export const calculateFundingMarket = (model: FundingMarketModel): FundingMarket
     'recentIssuance',
     recentIssuanceSeverity,
     recentIssuanceSeverity * c.spreadPenaltyBps.recentIssuance * sensitivity,
-    1 / (1 + recentIssuanceSeverity * 1.75 * sensitivity),
-    { recentIssuanceRatio: recentIssuanceSeverity }
+    1 / (1 + recentRatio * 1.75 * sensitivity),
+    { recentIssuanceRatio: recentRatio }
   );
   const couponSkipMonths = Math.max(0, model.couponSkipMonths ?? 0);
   const couponReliabilitySeverity = clamp(couponSkipMonths / 12, 0, 1.5);
@@ -255,13 +276,28 @@ export const calculateFundingMarket = (model: FundingMarketModel): FundingMarket
     couponReliabilityEffect,
     instrumentEffect,
   ];
+  let remainingIssuerCapacity = Math.max(0, model.remainingIssuerCapacity ?? Infinity);
+  if (model.subordinatedDebt) {
+    const { instrument, outstanding } = model.subordinatedDebt;
+    const { neutral, closure } = c.subordinatedDebt[instrument];
+    const principal = Math.max(0, outstanding);
+    const outstandingRatio = model.referenceAmount > 0 ? principal / model.referenceAmount : closure;
+    const severity = clamp((outstandingRatio - neutral) / (closure - neutral), 0, 1);
+    baseDrivers.push(effect(
+      'subordinatedDebt', severity, severity * c.spreadPenaltyBps.subordinatedDebt,
+      1 - severity, { outstandingRatio, neutral, closure }
+    ));
+    // A single oversized order must respect the same limit as repeated orders.
+    const remaining = Math.max(0, closure * model.referenceAmount - principal);
+    remainingIssuerCapacity = Math.min(remainingIssuerCapacity, remaining);
+  }
   const baseCapacityMultiplier = clamp(
     baseDrivers.reduce((product, driver) => product * driver.capacityMultiplier, 1),
-    c.minimumCapacityFactor,
+    0,
     1
   );
 
-  const maxTenorMonths = maximumAvailableTenor(model, baseCapacityMultiplier);
+  const maxTenorMonths = maximumAvailableTenor(model, remainingIssuerCapacity, baseCapacityMultiplier);
   const requestedTenorMonths = model.requestedTenorMonths ?? model.instrument.defaultTenorMonths;
   // Perpetual instruments have no tenor constraint. For dated debt a
   // missing maximum means no permitted issue reaches viable size.
@@ -284,11 +320,10 @@ export const calculateFundingMarket = (model: FundingMarketModel): FundingMarket
   const drivers = [...baseDrivers, tenorEffect];
   const capacityMultiplier = clamp(
     baseCapacityMultiplier * tenorEffect.capacityMultiplier,
-    c.minimumCapacityFactor,
+    0,
     1
   );
   const fairSpreadBps = drivers.reduce((sum, driver) => sum + driver.spreadBps, 0);
-  const remainingIssuerCapacity = Math.max(0, model.remainingIssuerCapacity ?? Infinity);
   const capacityAtFairSpread = tenorAvailable
     ? Math.min(remainingIssuerCapacity, Math.max(0, model.referenceAmount) * Math.max(0, model.instrument.baseCapacityMultiple) * capacityMultiplier)
     : 0;

@@ -33,6 +33,7 @@ export interface PlayerCapitalMarketsQuote {
   equityCostOfEquity?: string;
   equityReturnDemandFactor?: string;
   recentIssuanceNotice: boolean;
+  subordinatedDebtNotice?: string;
 }
 
 export interface CapitalMarketsPlanImpact {
@@ -48,14 +49,20 @@ export const buildPlayerCapitalMarketsQuote = (
   config: SimulationConfig,
   order: CapitalMarketsOrder,
 ): PlayerCapitalMarketsQuote => {
-  const { fundingMarketAssessment: _privateAssessment, ...quote } = buildCapitalMarketsBook(state, config, order);
+  const { fundingMarketAssessment: market, ...quote } = buildCapitalMarketsBook(state, config, order);
   const definition = getCapitalMarketsInstrument(quote.instrument);
-  const allInYield = quote.marketReferenceRate !== undefined && quote.clearingSpreadBps !== undefined
+  const closed = market?.status === 'closed';
+  const debt = market?.drivers.find(driver => driver.key === 'subordinatedDebt');
+  const isAt1 = quote.instrument === 'at1';
+  const debtRatio = isAt1 ? 'AT1 relative to CET1' : 'Tier 2 relative to Tier 1';
+  const capitalBase = state.financial.capital.cet1 + (isAt1 ? 0 : state.financial.capital.at1);
+  const allInYield = !closed && quote.marketReferenceRate !== undefined && quote.clearingSpreadBps !== undefined
     ? quote.marketReferenceRate + quote.clearingSpreadBps / 10000
     : undefined;
   const newShares = quote.issuePrice && quote.issuePrice > 0 ? quote.grossProceeds / quote.issuePrice : 0;
   const dilution = newShares > 0 ? newShares / (state.equityMarket.sharesOutstanding + newShares) : 0;
-  const statusLabel = quote.status === 'filled' ? 'Full fill projected'
+  const statusLabel = closed ? 'Market closed for this issue'
+    : quote.status === 'filled' ? 'Full fill projected'
     : quote.status === 'partial' ? 'Partial fill projected' : 'Execution would fail';
   return {
     instrument: quote.instrument,
@@ -71,7 +78,7 @@ export const buildPlayerCapitalMarketsQuote = (
     clearingDiscount: quote.pricingKind === 'discount' ? formatPct(quote.clearingDiscount ?? 0) : undefined,
     issuePrice: quote.pricingKind === 'discount' ? '£' + (quote.issuePrice ?? 0).toFixed(3) : undefined,
     ownershipDilution: quote.pricingKind === 'discount' ? formatPct(dilution) : undefined,
-    clearingSpreadBps: quote.pricingKind === 'spread' ? (quote.clearingSpreadBps ?? 0).toFixed(0) + 'bp' : undefined,
+    clearingSpreadBps: !closed && quote.clearingSpreadBps !== undefined ? quote.clearingSpreadBps.toFixed(0) + 'bp' : undefined,
     allInYield: allInYield === undefined ? undefined : formatPct(allInYield),
     annualCouponCost: allInYield === undefined ? undefined : moneyMillions(quote.executedAmount * allInYield),
     fees: moneyMillions(quote.fees),
@@ -81,6 +88,9 @@ export const buildPlayerCapitalMarketsQuote = (
     equityCostOfEquity: quote.equityCostOfEquity === undefined ? undefined : formatPct(quote.equityCostOfEquity),
     equityReturnDemandFactor: quote.equityReturnDemandFactor === undefined ? undefined : Math.round(quote.equityReturnDemandFactor * 100) + '%',
     recentIssuanceNotice: quote.recentIssuanceRatio > 0,
+    subordinatedDebtNotice: debt && debt.severity > 0 && capitalBase >= 1
+      ? `Outstanding ${debtRatio} (${formatPct(debt.observations.outstandingRatio)}) reduces investor demand.`
+      : undefined,
   };
 };
 

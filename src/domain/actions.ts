@@ -32,6 +32,8 @@ export interface LaunchCapitalMarketsTransactionAction {
 export interface DrawBoeFundingAction {
   type: 'drawBoeFunding';
   facility: 'STR' | 'ILTR';
+  bids?: { amount: number; spreadBps: number }[];
+  strategy?: 'even' | 'frontLoaded' | 'refinance';
   amount: number;
 }
 

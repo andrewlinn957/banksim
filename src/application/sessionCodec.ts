@@ -1,3 +1,4 @@
+import { ILTR_DEFAULTS } from './playerControls';
 import type { BankState } from '../domain/bankState';
 import type { PlayerSessionState, BrowserPlayerSession } from './playerSession';
 import type { ReportingState } from '../domain/monthlyReportingRecord';
@@ -189,6 +190,8 @@ const assertActionForm: (value: unknown) => void = (value) => {
     'hedgeFixedRate', 'hedgeMaturityMonths',
   ];
   if (!isRecord(value) || stringFields.some((field) => typeof value[field] !== 'string') ||
+      Object.keys(ILTR_DEFAULTS).some(field => Object.hasOwn(value, field) && typeof value[field] !== 'string') ||
+      (value.iltrStrategy !== undefined && !['even', 'frontLoaded', 'refinance'].includes(String(value.iltrStrategy))) ||
       !['auto', 'pay', 'skip'].includes(String(value.at1CouponMode)) ||
       !['none', 'cet1', 'at1', 'tier2', 'senior'].includes(String(value.capitalMarketsInstrument)) ||
       !['none', 'buy', 'sell'].includes(String(value.giltTradeDirection)) ||
@@ -273,6 +276,16 @@ const assertQueuedAction = (action: unknown): void => {
       if (!['STR', 'ILTR'].includes(String(action.facility)) || !isFiniteNumber(action.amount) || action.amount <= 0) {
         throw new Error('Invalid queued central-bank funding transaction');
       }
+      if ((action.strategy !== undefined && (action.facility !== 'ILTR' || typeof action.strategy !== 'string' ||
+            !['even', 'frontLoaded', 'refinance'].includes(action.strategy))) ||
+          (action.bids !== undefined && (action.facility !== 'ILTR' || !Array.isArray(action.bids) ||
+            action.bids.length < 1 || action.bids.length > 3 ||
+            action.bids.some(bid => !isRecord(bid) || !isFiniteNumber(bid.amount) || bid.amount <= 0 ||
+              !Number.isSafeInteger(bid.amount) || bid.amount % 1e6 !== 0 || !isFiniteNumber(bid.spreadBps) ||
+              !Number.isInteger(bid.spreadBps) || bid.spreadBps < 3 || bid.spreadBps > 1000) ||
+            action.bids.reduce((sum, bid) => sum + bid.amount, 0) !== action.amount))) {
+        throw new Error('Invalid queued ILTR bid ladder');
+      }
       break;
     case 'enterHedge':
       if (!['payFixedReceiveFloat', 'receiveFixedPayFloat'].includes(String(action.direction)) ||
@@ -318,6 +331,14 @@ const assertBankState: (value: unknown, label: string) => asserts value is BankS
       !isRecord(value.financial.incomeStatement) || !isRecord(value.financial.cashFlowStatement) ||
       !isRecord(value.risk.riskMetrics) || !isRecord(value.risk.compliance)) {
     throw new Error(`Invalid ${label} in player session`);
+  }
+  const market = value.iltr;
+  if (market !== undefined && (!isRecord(market) || !isFiniteNumber(market.seed) ||
+      !Array.isArray(market.history) || market.history.some(row => !isRecord(row) ||
+        !['auctionDate', 'settlementDate', 'maturityDate'].every(field => typeof row[field] === 'string' && Number.isFinite(Date.parse(row[field]))) ||
+        !['month', 'monthTarget', 'requested', 'allocated', 'spreadBps', 'marginal', 'total'].every(field => isFiniteNumber(row[field])) ||
+        !isRecord(row.peerAwards) || !isFiniteNumber(row.peerAwards.A) || !isFiniteNumber(row.peerAwards.B) || !isFiniteNumber(row.peerAwards.C)))) {
+    throw new Error(`Invalid ILTR history in ${label}`);
   }
 };
 

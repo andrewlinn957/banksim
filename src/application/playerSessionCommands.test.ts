@@ -1,3 +1,4 @@
+import { encodePlayerSessionState, decodePlayerSessionState } from './sessionCodec';
 import { describe, expect, it } from 'vitest';
 import { prepareScenarioSession } from './scenarioSession';
 import { SimulationController } from './simulationController';
@@ -76,6 +77,32 @@ describe('shared player session commands', () => {
     const closedQueued = closePlayerSessionMonth(queued.session, controller);
     expect(closedQueued.accepted).toBe(true);
     if (closedQueued.accepted) expect(closedQueued.actions.some((action) => action.type === 'buySellAsset')).toBe(true);
+  });
+
+  it('validates and saves the full ILTR ladder, reserving collateral for all tranches', () => {
+    const { session } = makeSession();
+    const draft = { facility: 'ILTR', amountGbp: 60e6, spreadBps: 25, amountGbp2: 30e6, spreadBps2: 10,
+      amountGbp3: 10e6, spreadBps3: 3, strategy: 'frontLoaded' } as const;
+    const queue = (boeFunding: Parameters<typeof updatePlayerSessionDecisions>[2]['boeFunding']) =>
+      queuePlayerSessionTransaction(updatePlayerSessionDecisions(session, {}, { boeFunding }).session, 'boeFunding');
+    expect(queue({ ...draft, amountGbp2: 2.5e6 }).accepted).toBe(false);
+    expect(queue({ ...draft, spreadBps3: 2 }).accepted).toBe(false);
+    expect(queue({ ...draft, spreadBps: 5.5 }).accepted).toBe(false);
+    expect(queue({ ...draft, amountGbp2: 1150e6 }).accepted).toBe(false);
+    expect(updatePlayerSessionDecisions(session, {}, { boeFunding: { ...draft, facility: 'STR' } }).accepted).toBe(false);
+    const queued = queue(draft);
+    expect(queued.accepted).toBe(true);
+    const restored = decodePlayerSessionState(encodePlayerSessionState(queued.session));
+    expect(restored.actionForm).toMatchObject({ boeFacility: 'none', iltrAmount2: '', iltrAmount3: '', iltrStrategy: 'even' });
+    expect(restored.queuedTransactions[0].action).toEqual({
+      type: 'drawBoeFunding', facility: 'ILTR', amount: 100e6, strategy: 'frontLoaded',
+      bids: [{ amount: 60e6, spreadBps: 25 }, { amount: 30e6, spreadBps: 10 }, { amount: 10e6, spreadBps: 3 }],
+    });
+    const sale = updatePlayerSessionDecisions(restored, {}, { gilt: { direction: 'sell', amountGbp: 1100e6 } });
+    expect(queuePlayerSessionTransaction(sale.session, 'giltTrade').accepted).toBe(false);
+    const action = restored.queuedTransactions[0].action;
+    if (action.type === 'drawBoeFunding') action.amount = 60e6;
+    expect(() => encodePlayerSessionState(restored)).toThrow(/ILTR/);
   });
 
   it('releases collateral when a queued sale is cancelled, and reserves it when a drawing is queued first', () => {

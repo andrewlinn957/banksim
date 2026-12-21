@@ -17,6 +17,10 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+# Local leaderboard data
+/leaderboard.sqlite
+/leaderboard.sqlite-*
+
 # Local environment
 .env
 .env.*
