@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { composePrompt, parseStudioDefinition } from '../../evaluation-client/src/studio/definition';
+import { tokenBudgetMessage, tokenBudgetSnapshot } from '../../evaluation-client/src/token-budget';
 import { studioHtml } from '../../evaluation-client/src/studio/ui';
 const runs = [{ evalId: 'eval-1', evalName: 'Profit study', candidateId: 'luna', candidateLabel: 'Luna', model: 'gpt-6-luna', status: 'completed', runId: 'run-1', simulationStep: 3, horizonMonths: 3, estimatedUsd: 0.125, updatedAt: '2026-11-29T21:00:00Z' }];
 async function pageWithApi(page: Page, localServerUrl = ''): Promise<{ calls: string[] }> {
@@ -87,6 +88,12 @@ test('previews the configured tools and sends the same objectives to both candid
   await page.getByLabel('Objective', { exact: true }).last().fill('Review capital.');
   await page.locator('#add-objective').click();
   await page.locator('#add-candidate').click();
+  await page.locator('#trial-count').fill('3');
+  await expect(page.locator('#trial-estimate')).toContainText('6 model runs + 3 passive runs');
+  await page.getByText('Start conditions & run limits', { exact: true }).click();
+  await page.locator('#token-total').fill('200000');
+  await page.locator('#token-monthly').fill('50000');
+  await page.locator('#enable-rules').uncheck();
   await page.locator('[data-k=model]').first().fill('mock');
   await page.locator('[data-k=model]').last().fill('test-model');
   await page.locator('[data-k=reasoningEffort]').first().selectOption('high');
@@ -95,11 +102,12 @@ test('previews the configured tools and sends the same objectives to both candid
   await page.getByText('Tool definitions', { exact: true }).click();
   await page.locator('#tool-overrides').fill(JSON.stringify({ get_overview: { description: 'Inspect the bank.' }, get_player_export: { enabled: false } }));
   await page.locator('#view-prompt').click();
-  const preview = await page.locator('#message-preview pre').allTextContents();
+  const preview = await page.locator('#message-preview pre:visible').allTextContents();
   expect(preview).toEqual([
     'Follow the player protocol.',
     'Opening position: [BankSim-generated briefing JSON appears here at run time]',
     'Manage the bank.\n\nObjectives:\n1. Preserve liquidity.\n2. Review capital.',
+    tokenBudgetMessage(tokenBudgetSnapshot({ maxTotalTokens: 200000, maxMonthlyTokens: 50000, maxModelTurns: 1000, maxToolCalls: 5000, maxNoProgressTurns: 12 }, [], 0))?.content,
   ]);
   await page.getByText('Full request payload (JSON)', { exact: true }).click();
   const mockPayload = JSON.parse(await page.locator('#prompt-preview').innerText());
@@ -109,16 +117,20 @@ test('previews the configured tools and sends the same objectives to both candid
     { role: 'system', content: preview[0] },
     { role: 'user', content: preview[1] },
     { role: 'user', content: preview[2] },
+    { role: 'system', content: preview[3] },
   ]);
   expect(mockPayload.messages).toEqual(payload.input);
   expect(payload.tools).toContainEqual(expect.objectContaining({ name: 'get_overview', description: 'Inspect the bank.' }));
   expect(payload.tools).toContainEqual(expect.objectContaining({ name: 'list_help_topics' }));
   expect(payload.tools).not.toContainEqual(expect.objectContaining({ name: 'get_player_export' }));
+  expect(payload.tools).toContainEqual(expect.objectContaining({ name: 'write_notes' }));
+  expect(payload.tools).not.toContainEqual(expect.objectContaining({ name: 'set_rule' }));
   await page.locator('#close-dialog').click();
   const saved = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/evals'));
   await page.locator('#run').click();
   const definition = parseStudioDefinition((await saved).postDataJSON());
   expect(definition.scenarioId).toEqual('supervisory-review');
+  expect(definition).toMatchObject({ trialCount: 3, includePassiveBaseline: true, enableNotes: true, enableRules: false, maxTotalTokens: 200000, maxMonthlyTokens: 50000 });
   expect(definition.objectives).toEqual(['Preserve liquidity.', 'Review capital.']);
   expect(definition.systemInstruction).toBe(payload.input[0].content);
   expect(definition.openingBriefingTemplate.replaceAll('{{briefing}}', '[BankSim-generated briefing JSON appears here at run time]')).toBe(payload.input[1].content);
@@ -148,4 +160,35 @@ test('starts the selected draft even when its visible details match an earlier o
   await loaded;
   await page.locator('#start-draft').click();
   await expect.poll(() => calls.filter(path => path.endsWith('/run'))).toEqual(['/api/evals/beta/run']);
+});
+
+test('compares matched trial histories and changes the economic metric', async ({ page }) => {
+  await pageWithApi(page);
+  const trial = (candidateId: string, modelCandidateId: string, trialIndex: number, marketCap: number, cet1: number, baseline = false) => ({
+    candidateId, modelCandidateId, trialIndex, seed: 10 + trialIndex, baseline, status: 'completed',
+    runId: candidateId, result: { terminalReason: 'horizon_reached', simulationStep: 2,
+      economicMetrics: [{step: 0, marketCap: 100, cet1: 11}, {step: 1, marketCap: (100 + marketCap)/2, cet1: 12}, {step: 2, marketCap, cet1}] },
+  });
+  await page.route('http://studio.test/api/evals/eval-1', route => route.fulfill({ json: {
+    definition: { name: 'Matched comparison', trialCount: 2, seed: 10, horizonMonths: 2, includePassiveBaseline: true, candidates: [{ id: 'luna', label: 'Luna', model: 'gpt-6-luna' }] },
+    manifest: { status: 'completed', candidates: [
+      trial('luna-1','luna',0,140,15),trial('passive-1','passive',0,104,11,true),
+      trial('luna-2','luna',1,160,17),trial('passive-2','passive',1,106,11,true),
+    ] }, running: false,
+    aggregate: [
+      {modelCandidateId:'luna',label:'Luna',totalRuns:2,survivedRuns:2,bankFailures:0,earlyFinishes:0,budgetExhausted:0,failedRuns:0,
+        metrics:{marketCap:{n:2,mean:150,median:150,min:140,max:160,stdDev:14.14},cet1:{n:2,mean:16,median:16,min:15,max:17,stdDev:1.41}},
+        pairedVsBaseline:{marketCap:{n:2,mean:45},cet1:{n:2,mean:5}}},
+    ],
+  }}));
+  await page.getByRole('tab', {name:'Historical runs'}).click();
+  await page.getByRole('button', {name:'Profit study',exact:true}).click();
+  await expect(page.locator('#economic-chart-content svg')).toHaveAttribute('aria-label','Market capitalisation over simulation months');
+  await expect(page.locator('#economic-chart-content polyline')).toHaveCount(4);
+  await expect(page.locator('#economic-chart-content polyline[stroke-dasharray]')).toHaveCount(2);
+  await expect(page.locator('#details')).toContainText('Luna · Trial 2');
+  await expect(page.locator('#economic-aggregate')).toContainText('45 (n=2)');
+  await page.locator('#economic-metric').selectOption('cet1');
+  await expect(page.locator('#economic-chart-content svg')).toHaveAttribute('aria-label','CET1 ratio over simulation months');
+  await expect(page.locator('#economic-aggregate')).toContainText('5 (n=2)');
 });

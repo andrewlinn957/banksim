@@ -109,6 +109,26 @@ const validateTurn = (calls: ToolCall[], content: unknown, refusal: unknown, sta
   }
 };
 
+/**
+ * A capped output can end before function arguments are complete. Keep the
+ * metering response, but never execute any partial function calls or treat the
+ * truncation as the model voluntarily finishing the evaluation.
+ */
+const cappedOutputResponse = (
+  raw: Record<string, unknown>, request: ProviderRequest, started: number,
+): ProviderResponse => ({
+  id: typeof raw.id === 'string' ? raw.id : randomUUID(),
+  requestedModel: request.model,
+  returnedModel: typeof raw.model === 'string' ? raw.model : null,
+  message: { role: 'assistant', content: '[Provider output reached the token ceiling; incomplete output was discarded.]' },
+  finishReason: 'token_budget_truncated',
+  usage: isRecord(raw.usage) ? raw.usage : null,
+  systemFingerprint: typeof raw.system_fingerprint === 'string' ? raw.system_fingerprint : null,
+  serviceTier: typeof raw.service_tier === 'string' ? raw.service_tier : null,
+  rawResponse: raw,
+  latencyMs: Math.max(0, performance.now() - started),
+});
+
 export class OpenAICompatibleProvider implements ModelProvider {
   readonly info: ProviderAdapterInfo;
   private readonly endpoint: string;
@@ -129,6 +149,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       messages: request.messages,
       tools: request.tools,
       tool_choice: 'auto',
+      ...(request.sampling.maxOutputTokens !== undefined ? { max_completion_tokens: request.sampling.maxOutputTokens } : {}),
       ...(request.sampling.temperature !== undefined ? { temperature: request.sampling.temperature } : {}),
       ...(request.sampling.topP !== undefined ? { top_p: request.sampling.topP } : {}),
       ...(request.sampling.seed !== undefined ? { seed: request.sampling.seed } : {}),
@@ -138,6 +159,9 @@ export class OpenAICompatibleProvider implements ModelProvider {
     const { raw, response } = await requestModel(this.endpoint, this.apiKey, payload, request.sampling.requestTimeoutMs);
     const choices = raw.choices;
     const choice = Array.isArray(choices) ? choices[0] as Record<string, unknown> | undefined : undefined;
+    if (choice?.finish_reason === 'length' && request.sampling.maxOutputTokens !== undefined) {
+      return cappedOutputResponse(raw, request, started);
+    }
     if (choice?.finish_reason === 'length' || choice?.finish_reason === 'content_filter') {
       throw new ProviderError(`Chat response was cut short (${choice.finish_reason})`, response.status, false, 'invalid_response');
     }
@@ -218,12 +242,17 @@ export class OpenAIResponsesProvider implements ModelProvider {
       parallel_tool_calls: false,
       store: false,
       include: ['reasoning.encrypted_content'],
+      ...(request.sampling.maxOutputTokens !== undefined ? { max_output_tokens: request.sampling.maxOutputTokens } : {}),
       ...(request.sampling.reasoningEffort !== undefined ? { reasoning: { effort: request.sampling.reasoningEffort } } : {}),
       ...(request.sampling.temperature !== undefined ? { temperature: request.sampling.temperature } : {}),
       ...(request.sampling.topP !== undefined ? { top_p: request.sampling.topP } : {}),
     };
     const started = performance.now();
     const { raw, response } = await requestModel(this.endpoint, this.apiKey, payload, request.sampling.requestTimeoutMs);
+    if (request.sampling.maxOutputTokens !== undefined && raw.status === 'incomplete' &&
+        isRecord(raw.incomplete_details) && raw.incomplete_details.reason === 'max_output_tokens') {
+      return cappedOutputResponse(raw, request, started);
+    }
     if (raw.status !== 'completed') {
       throw new ProviderError('Responses API did not return a completed response', response.status, false, 'invalid_response');
     }

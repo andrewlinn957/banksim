@@ -7,6 +7,7 @@ import { checkProviderKey, StudioAdminApi } from './adminApi.js';
 import { parseStudioDefinition } from './definition.js';
 import { listStoredEvals, listStoredRuns, loadStoredEval, markStoredCandidateDeleted, saveNewEval, studioRoot } from './persistence.js';
 import { StudioOrchestrator } from './orchestrator.js';
+import { aggregateTrials } from './economics.js';
 import { studioHtml } from './ui.js';
 
 const json = (res: ServerResponse, status: number, value: unknown): void => {
@@ -143,9 +144,8 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
         const id = artifactMatch[1]!;
         const candidateId = artifactMatch[2]!;
         const stored = loadStoredEval(root, id);
-        const candidate = stored.definition.candidates.find((item) => item.id === candidateId);
         const state = stored.manifest.candidates.find((item) => item.candidateId === candidateId);
-        if (!candidate || !state?.outputDirectory) return json(res, 404, { error: 'Candidate artifact not found' });
+        if (!state?.outputDirectory) return json(res, 404, { error: 'Candidate artifact not found' });
         const artifact = url.searchParams.get('name');
         const file = artifact === 'transcript' ? 'transcript.jsonl' : artifact === 'export' ? 'player-export.json' : artifact === 'scenario' ? 'scenario-evaluation.json' : null;
         if (!file) return json(res, 400, { error: 'Unknown artifact type' });
@@ -158,7 +158,7 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
       if (req.method === 'GET' && evalMatch) {
         const id = evalMatch[1]!;
         const stored = loadStoredEval(root, id);
-        return json(res, 200, { definition: stored.definition, manifest: stored.manifest, running: orchestrator.isRunning(id) });
+        return json(res, 200, { definition: stored.definition, manifest: stored.manifest, aggregate: aggregateTrials(stored.definition, stored.manifest.candidates), running: orchestrator.isRunning(id) });
       }
       return json(res, 404, { error: 'Not found' });
     } catch (error) {

@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import type { AgentNote, DecisionRule, RuleAdvanceState } from './agentWorkspace.js';
 import type { ChatMessage, ClientOutcome, EvaluationProvenance, FunctionToolDefinition, JsonObject, ProviderRequest, ProviderResponse, ToolCall } from './types.js';
 
 export interface TranscriptGap {
@@ -16,6 +17,7 @@ export interface PendingProviderRequest {
   tools: FunctionToolDefinition[];
   startedAt: string;
   inputHash: string;
+  simulationStep?: number;
 }
 
 export interface PendingToolTurn {
@@ -26,6 +28,7 @@ export interface PendingToolTurn {
   toolResponses: ChatMessage[];
   countedCallIds: string[];
   simulationStepAtStart: number;
+  harnessGenerated?: 'monthly_token_lockout';
 }
 
 export interface PendingCommand {
@@ -67,6 +70,10 @@ export interface ClientRunState {
   transcriptGaps: TranscriptGap[];
   providerModels: string[];
   usageRecords: Array<Record<string, unknown>>;
+  agentNotes?: AgentNote[];
+  decisionRules?: DecisionRule[];
+  evaluatedRules?: { simulationStep: number; ids: string[] };
+  pendingRuleAdvance?: RuleAdvanceState;
   latestControls?: Record<string, unknown>;
   reportCatalog?: Array<{ id: string; title: string; available: boolean; queryFields?: string[]; querySchema?: JsonObject }>;
   lastOverview?: Record<string, unknown>;
@@ -134,6 +141,8 @@ export const saveRunState = (files: RunFiles, state: ClientRunState): void => {
     toolCalls: state.toolCalls,
     providerModels: state.providerModels,
     usageRecords: state.usageRecords,
+    ...(state.agentNotes !== undefined ? { agentNotes: state.agentNotes } : {}),
+    ...(state.decisionRules !== undefined ? { decisionRules: state.decisionRules } : {}),
     assignedLimits: state.assignedLimits ?? null,
     transcriptGaps: state.transcriptGaps,
     prompt: { sha256: state.prompt.sha256, text: state.prompt.text, bytesBase64: state.prompt.bytesBase64 },

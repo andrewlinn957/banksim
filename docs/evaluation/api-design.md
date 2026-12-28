@@ -93,7 +93,7 @@ The service does not hold a database transaction or run lock while a provider is
 
 Run creation applies `banksim-seed-v1` before opening loan cohorts or economic state are generated. It stores seed and RNG state only server-side. Logical event IDs, simulation dates and canonical state hashes are deterministic for the pinned engine/runtime, configuration, start date, seed and accepted action sequence. Read routes do not mutate live RNG. The retained next-close forecast calculation operates on a projection and does not mutate the authoritative session; it is not exposed to the UI or Eval API. Request timestamps and elapsed wall time are operational metadata outside simulation hashes.
 
-The admin replay endpoint consumes the saved timeline and checks the bank-state hash at opening and each monthly close. It does not call a model. It reports the first divergence. Current replay requires the exact served build; retaining old builds/images is an operator responsibility. Provider sampling, model seeds and repeated trial records are future client work, not guaranteed by the simulation seed.
+The admin replay endpoint consumes the saved timeline and checks the bank-state hash at opening and each monthly close. It does not call a model. It reports the first divergence. Current replay requires the exact served build; retaining old builds/images is an operator responsibility. Studio supports repeated trials with matched simulation seeds across candidates. The simulation seed controls simulation randomness; provider sampling and model reproducibility remain independent.
 
 ## Administrator audit and current limits
 

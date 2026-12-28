@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync
 import { join, resolve } from 'node:path';
 import type { StudioDefinition, StudioManifest } from './types.js';
 import { usageForStoredRun } from './pricing.js';
+import { candidateForTrial, makeTrials, seedForTrial } from './trials.js';
 
 export interface StoredEval { directory: string; definition: StudioDefinition; manifest: StudioManifest }
 
@@ -53,7 +54,7 @@ export const listStoredRuns = (root: string): Array<Record<string, unknown>> => 
       const stored = loadStoredEval(root, entry.name);
       return stored.manifest.candidates.flatMap((state) => {
         if (!state.runId || state.status === 'deleted') return [];
-        const candidate = stored.definition.candidates.find((item) => item.id === state.candidateId);
+        const candidate = candidateForTrial(stored.definition, state);
         if (!candidate) return [];
         const usage = usageForStoredRun(state.outputDirectory, state.runId, candidate.model);
         const storedCost = state.result?.usage && typeof state.result.usage === 'object' ? state.result.usage as Record<string, unknown> : null;
@@ -62,10 +63,14 @@ export const listStoredRuns = (root: string): Array<Record<string, unknown>> => 
           evalName: stored.definition.name,
           updatedAt: stored.manifest.updatedAt,
           candidateId: state.candidateId,
+          modelCandidateId: state.modelCandidateId ?? state.candidateId,
+          trialIndex: state.trialIndex ?? 0,
+          seed: seedForTrial(stored.definition, state),
+          baseline: Boolean(state.baseline),
           candidateLabel: candidate.label,
           model: candidate.model,
           returnedModels: state.result?.returnedModels ?? [],
-          adapter: candidate.adapter,
+          adapter: state.baseline ? 'passive' : candidate.adapter,
           status: state.status,
           runId: state.runId,
           scenarioId: stored.definition.scenarioId,
@@ -74,13 +79,13 @@ export const listStoredRuns = (root: string): Array<Record<string, unknown>> => 
           telemetry: state.telemetry ?? null,
           progressSamples: state.progressSamples ?? [],
           terminalReason: state.result?.terminalReason ?? null,
-          estimatedUsd: typeof storedCost?.estimatedUsd === 'number' ? storedCost.estimatedUsd : usage?.estimatedUsd ?? null,
-          inputTokens: typeof storedCost?.inputTokens === 'number' ? storedCost.inputTokens : usage?.inputTokens ?? null,
-          cachedInputTokens: typeof storedCost?.cachedInputTokens === 'number' ? storedCost.cachedInputTokens : usage?.cachedInputTokens ?? null,
-          outputTokens: typeof storedCost?.outputTokens === 'number' ? storedCost.outputTokens : usage?.outputTokens ?? null,
-          reasoningTokens: typeof storedCost?.reasoningTokens === 'number' ? storedCost.reasoningTokens : usage?.reasoningTokens ?? null,
-          pricingAsOf: typeof storedCost?.pricingAsOf === 'string' ? storedCost.pricingAsOf : usage?.pricingAsOf ?? null,
-          pricingSource: typeof storedCost?.pricingSource === 'string' ? storedCost.pricingSource : usage?.pricingSource ?? null,
+          estimatedUsd: state.baseline ? 0 : typeof storedCost?.estimatedUsd === 'number' ? storedCost.estimatedUsd : usage?.estimatedUsd ?? null,
+          inputTokens: state.baseline ? 0 : typeof storedCost?.inputTokens === 'number' ? storedCost.inputTokens : usage?.inputTokens ?? null,
+          cachedInputTokens: state.baseline ? 0 : typeof storedCost?.cachedInputTokens === 'number' ? storedCost.cachedInputTokens : usage?.cachedInputTokens ?? null,
+          outputTokens: state.baseline ? 0 : typeof storedCost?.outputTokens === 'number' ? storedCost.outputTokens : usage?.outputTokens ?? null,
+          reasoningTokens: state.baseline ? 0 : typeof storedCost?.reasoningTokens === 'number' ? storedCost.reasoningTokens : usage?.reasoningTokens ?? null,
+          pricingAsOf: state.baseline ? null : typeof storedCost?.pricingAsOf === 'string' ? storedCost.pricingAsOf : usage?.pricingAsOf ?? null,
+          pricingSource: state.baseline ? 'No model calls' : typeof storedCost?.pricingSource === 'string' ? storedCost.pricingSource : usage?.pricingSource ?? null,
         }];
       });
     } catch { return []; }
@@ -118,7 +123,7 @@ export const saveNewEval = (root: string, definition: StudioDefinition): StoredE
   const now = new Date().toISOString();
   const manifest: StudioManifest = {
     format: 'banksim-eval-studio', version: 1, evalId: definition.id, createdAt: now, updatedAt: now, status: 'draft',
-    candidates: definition.candidates.map((item) => ({ candidateId: item.id, status: 'pending' })),
+    candidates: makeTrials(definition),
   };
   writeJson(join(directory, 'definition.json'), definition);
   writeJson(join(directory, 'manifest.json'), manifest);

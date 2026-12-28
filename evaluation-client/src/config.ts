@@ -82,17 +82,22 @@ export const parseClientConfig = (value: unknown): ClientConfig => {
   }
   const limitsRaw = (raw.limits ?? {}) as Record<string, unknown>;
   for (const key of Object.keys(limitsRaw)) {
-    if (!Object.hasOwn(DEFAULT_LIMITS, key)) throw new Error(`Unknown config field limits.${key}`);
+    if (!Object.hasOwn(DEFAULT_LIMITS, key) && key !== 'maxTotalTokens' && key !== 'maxMonthlyTokens') throw new Error(`Unknown config field limits.${key}`);
   }
   const limits: RunLimits = {
     maxModelTurns: requireInteger(limitsRaw.maxModelTurns, 'limits.maxModelTurns', 1, 1_000_000, DEFAULT_LIMITS.maxModelTurns),
     maxToolCalls: requireInteger(limitsRaw.maxToolCalls, 'limits.maxToolCalls', 1, 5_000_000, DEFAULT_LIMITS.maxToolCalls),
     maxNoProgressTurns: requireInteger(limitsRaw.maxNoProgressTurns, 'limits.maxNoProgressTurns', 1, 1000, DEFAULT_LIMITS.maxNoProgressTurns),
+    ...(limitsRaw.maxTotalTokens !== undefined ? { maxTotalTokens: requireInteger(limitsRaw.maxTotalTokens, 'limits.maxTotalTokens', 1, 1_000_000_000_000) } : {}),
+    ...(limitsRaw.maxMonthlyTokens !== undefined ? { maxMonthlyTokens: requireInteger(limitsRaw.maxMonthlyTokens, 'limits.maxMonthlyTokens', 1, 1_000_000_000_000) } : {}),
   };
   const systemInstruction = raw.systemInstruction;
   if (systemInstruction !== undefined && (typeof systemInstruction !== 'string' || systemInstruction.length > 100_000)) throw new Error('Config field systemInstruction must be text no longer than 100000 characters');
   const openingBriefingTemplate = raw.openingBriefingTemplate;
   if (openingBriefingTemplate !== undefined && (typeof openingBriefingTemplate !== 'string' || openingBriefingTemplate.length > 50_000)) throw new Error('Config field openingBriefingTemplate must be text no longer than 50000 characters');
+  for (const flag of ['enableNotes', 'enableRules'] as const) {
+    if (raw[flag] !== undefined && typeof raw[flag] !== 'boolean') throw new Error(`Config field ${flag} must be boolean`);
+  }
   return {
     serverUrl: validateHttpUrl(requireText(raw.serverUrl, 'serverUrl'), 'serverUrl'),
     runId: requireText(raw.runId, 'runId'),
@@ -101,6 +106,8 @@ export const parseClientConfig = (value: unknown): ClientConfig => {
     ...(systemInstruction !== undefined ? { systemInstruction } : {}),
     ...(openingBriefingTemplate !== undefined ? { openingBriefingTemplate } : { openingBriefingTemplate: DEFAULT_OPENING_BRIEFING_TEMPLATE }),
     toolDefinitionOverrides: parseToolDefinitionOverrides(raw.toolDefinitionOverrides),
+    ...(raw.enableNotes !== undefined ? { enableNotes: raw.enableNotes as boolean } : {}),
+    ...(raw.enableRules !== undefined ? { enableRules: raw.enableRules as boolean } : {}),
     promptFile: requireText(raw.promptFile, 'promptFile'),
     limits,
     outputDirectory: requireText(raw.outputDirectory, 'outputDirectory'),
@@ -159,4 +166,6 @@ export const publicConfigSnapshot = (config: ClientConfig) => ({
   promptFile: config.promptFile,
   limits: config.limits,
   toolDefinitionOverrides: config.toolDefinitionOverrides,
+  ...(config.enableNotes !== undefined ? { enableNotes: config.enableNotes } : {}),
+  ...(config.enableRules !== undefined ? { enableRules: config.enableRules } : {}),
 });

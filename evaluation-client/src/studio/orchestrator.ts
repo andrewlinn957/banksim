@@ -8,6 +8,11 @@ import { composePrompt } from './definition.js';
 import { checkProviderKey, StudioAdminApi } from './adminApi.js';
 import { aggregateStatus, loadStoredEval, markStoredCandidateDeleted, updateStoredEval, type StoredEval } from './persistence.js';
 import { estimateUsageCost } from './pricing.js';
+import { tokenBudgetSnapshot } from '../token-budget.js';
+import { candidateForTrial, seedForTrial } from './trials.js';
+import { economicMetricsFromExport } from './economics.js';
+import { PassiveBaselineRunner } from './passive.js';
+import type { StudioEconomicPoint } from './types.js';
 import type { StudioCandidateState, StudioProgressSample } from './types.js';
 
 const safeName = (value: string): string => value.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80) || 'candidate';
@@ -19,13 +24,20 @@ const savePrivate = (path: string, value: string): void => {
 const completed = (reason: string | null): boolean =>
   reason === 'model_finished' || reason === 'horizon_reached' || reason === 'bank_failure';
 
-const checkRunManifest = (stored: StoredEval, runManifest: Record<string, unknown>): void => {
+const checkRunManifest = (stored: StoredEval, item: StudioCandidateState, runManifest: Record<string, unknown>): void => {
   const hash = createHash('sha256').update(JSON.stringify(runManifest)).digest('hex');
-  if (stored.manifest.runManifestHash && stored.manifest.runManifestHash !== hash) {
-    throw new Error('BankSim produced a different opening, build or configuration. Start a new Eval to compare matched runs.');
+  const trialIndex = item.trialIndex ?? 0;
+  const existing = stored.manifest.runManifestHashes?.[String(trialIndex)] ??
+    (trialIndex === 0 ? stored.manifest.runManifestHash : undefined);
+  if (runManifest.seed !== seedForTrial(stored.definition, item) || (existing && existing !== hash)) {
+    throw new Error('BankSim produced a different opening, build or configuration within a matched trial. Start a new Eval to compare matched runs.');
   }
-  stored.manifest.runManifestHash = hash;
+  stored.manifest.runManifestHashes ??= {};
+  stored.manifest.runManifestHashes[String(trialIndex)] = hash;
+  if (trialIndex === 0) stored.manifest.runManifestHash = hash;
 };
+
+type StudioRunner = EvaluationRunner | PassiveBaselineRunner;
 
 const phaseFor = (state: ReturnType<EvaluationRunner['getState']>): string => {
   if (state.pendingProviderRequest) return 'Waiting for model response';
@@ -42,19 +54,25 @@ const phaseFor = (state: ReturnType<EvaluationRunner['getState']>): string => {
 const captureTelemetry = (
   item: StudioCandidateState,
   candidate: StoredEval['definition']['candidates'][number],
-  runner: EvaluationRunner,
+  runner: StudioRunner,
   maxNoProgressTurns: number,
 ): boolean => {
   const state = runner.getState();
   const previous = item.telemetry;
   const phase = phaseFor(state);
+  const budget = !item.baseline && state.evaluationProvenance
+    ? tokenBudgetSnapshot(state.evaluationProvenance.runBudget, state.usageRecords, state.simulationStep)
+    : undefined;
+  const tokenBudget = budget?.enforced ? budget : undefined;
+  const usage = estimateUsageCost(state.usageRecords, candidate.model);
+  const estimatedUsd = item.baseline ? 0 : usage.estimatedUsd;
   const changed = !previous || previous.phase !== phase || previous.serverStatus !== state.serverStatus ||
     previous.simulationStep !== state.simulationStep || previous.monthsRemaining !== state.monthsRemaining ||
     previous.modelTurns !== state.modelTurns || previous.toolCalls !== state.toolCalls ||
-    previous.noProgressTurns !== state.noProgressTurns;
+    previous.noProgressTurns !== state.noProgressTurns || previous.estimatedUsd !== estimatedUsd ||
+    JSON.stringify(previous.tokenBudget) !== JSON.stringify(tokenBudget);
   if (!changed) return false;
   const now = new Date().toISOString();
-  const usage = estimateUsageCost(state.usageRecords, candidate.model);
   item.telemetry = {
     phase,
     phaseStartedAt: previous?.phase === phase ? previous.phaseStartedAt : now,
@@ -67,7 +85,8 @@ const captureTelemetry = (
     toolCalls: state.toolCalls,
     noProgressTurns: state.noProgressTurns,
     maxNoProgressTurns,
-    estimatedUsd: usage.estimatedUsd,
+    estimatedUsd,
+    ...(tokenBudget ? { tokenBudget } : {}),
   };
   const sample: StudioProgressSample = {
     at: now,
@@ -82,7 +101,7 @@ const captureTelemetry = (
 export class StudioOrchestrator {
   private active = new Set<string>();
   private deleting = new Set<string>();
-  private runners = new Map<string, EvaluationRunner>();
+  private runners = new Map<string, StudioRunner>();
   private stopRequested = new Set<string>();
 
   constructor(private readonly root: string, private readonly adminTokenEnv: string) {}
@@ -133,7 +152,7 @@ export class StudioOrchestrator {
       const adminToken = process.env[this.adminTokenEnv];
       if (!adminToken) throw new Error(`Admin token environment variable ${this.adminTokenEnv} is not set`);
       for (const candidate of stored.definition.candidates) {
-        if (!unfinished.some((item) => item.candidateId === candidate.id)) continue;
+        if (!unfinished.some((item) => (item.modelCandidateId ?? item.candidateId) === candidate.id && !item.baseline)) continue;
         if (candidate.apiKeyEnv) checkProviderKey(candidate.apiKeyEnv, this.adminTokenEnv);
         if (candidate.adapter !== 'mock' && !candidate.apiKeyEnv) throw new Error(`${candidate.label} needs an API-key environment-variable name`);
         if (candidate.adapter !== 'mock' && !process.env[candidate.apiKeyEnv!]) throw new Error(`API-key environment variable ${candidate.apiKeyEnv} for ${candidate.label} is not set`);
@@ -173,17 +192,20 @@ export class StudioOrchestrator {
       throw new Error('BankSim runtime changed since this Eval started. Start a new Eval for the new runtime.');
     }
     manifest.runtime = runtime;
-    const existing = manifest.candidates.find((item) => item.runId);
-    if (!manifest.runManifestHash && existing?.runId) checkRunManifest(stored, (await admin.runInfo(existing.runId)).manifest);
+    // Recover missing hashes from already provisioned members of each seed block.
+    const seenTrials = new Set<number>();
+    for (const item of manifest.candidates) {
+      const trialIndex = item.trialIndex ?? 0;
+      if (!item.runId || seenTrials.has(trialIndex)) continue;
+      seenTrials.add(trialIndex);
+      if (!manifest.runManifestHashes?.[String(trialIndex)] && (trialIndex !== 0 || !manifest.runManifestHash)) {
+        checkRunManifest(stored, item, (await admin.runInfo(item.runId)).manifest);
+      }
+    }
     const composed = composePrompt(definition);
     manifest.status = 'running';
     const queueTime = new Date().toISOString();
-    for (const candidate of definition.candidates) {
-      let item = manifest.candidates.find((state) => state.candidateId === candidate.id);
-      if (!item) {
-        item = { candidateId: candidate.id, status: 'pending' };
-        manifest.candidates.push(item);
-      }
+    for (const item of manifest.candidates) {
       if (item.status === 'pending') {
         item.telemetry = {
           phase: 'Waiting for its turn', phaseStartedAt: queueTime, lastActivityAt: queueTime, checkedAt: queueTime,
@@ -195,14 +217,11 @@ export class StudioOrchestrator {
     }
     updateStoredEval(stored);
 
-    for (const [index, candidate] of definition.candidates.entries()) {
+    for (const [index, item] of manifest.candidates.entries()) {
       if (this.stopRequested.has(definition.id)) break;
-      let item = manifest.candidates.find((state) => state.candidateId === candidate.id);
-      if (!item) {
-        item = { candidateId: candidate.id, status: 'pending' };
-        manifest.candidates.push(item);
-      }
       if (item.status === 'completed' || item.status === 'deleted') continue;
+      const candidate = candidateForTrial(definition, item);
+      if (!candidate) throw new Error('Saved run entry references a missing configured model');
       const hadExistingRun = Boolean(item.runId);
       const hadClientState = Boolean(item.runId && item.outputDirectory && existsSync(join(item.outputDirectory, 'client-run', safeName(item.runId), 'client-state.json')));
       item.status = 'provisioning';
@@ -222,21 +241,21 @@ export class StudioOrchestrator {
           const created = await admin.createRun({
             engineVersion: runtime.engineVersion,
             scenarioId: definition.scenarioId,
-            seed: definition.seed,
+            seed: seedForTrial(definition, item),
             startDate: definition.startDate,
             horizonMonths: definition.horizonMonths,
             limits: { maxModelTurns: definition.maxModelTurns, maxToolCalls: definition.maxToolCalls },
           });
           item.runId = created.runId;
           updateStoredEval(stored);
-          checkRunManifest(stored, created.manifest);
+          checkRunManifest(stored, item, created.manifest);
           updateStoredEval(stored);
         }
 
         let serverStatus: string | undefined;
         if (resume && hadExistingRun && item.runId) {
           const info = await admin.runInfo(item.runId);
-          checkRunManifest(stored, info.manifest);
+          checkRunManifest(stored, item, info.manifest);
           serverStatus = info.status;
           if (!hadClientState && info.revision !== 0) throw new Error('Cannot resume a modified BankSim run without its saved client state.');
           for (const credential of info.credentials ?? []) {
@@ -248,11 +267,11 @@ export class StudioOrchestrator {
         item.credentialId = credential.credentialId;
         const playerEnv = `BANKSIM_STUDIO_PLAYER_${safeName(definition.id).replace(/-/g, '_')}_${index}`.toUpperCase();
         if (candidate.apiKeyEnv === playerEnv) throw new Error('Provider API key conflicts with the Studio player token name');
-        item.outputDirectory = join(directory, 'artifacts', safeName(candidate.id));
+        item.outputDirectory = join(directory, 'artifacts', safeName(item.candidateId));
         updateStoredEval(stored);
         mkdirSync(item.outputDirectory, { recursive: true, mode: 0o700 });
         const promptPath = join(item.outputDirectory, 'prompt.txt');
-        savePrivate(promptPath, composed.text);
+        savePrivate(promptPath, item.baseline ? 'Passive baseline: advance time without changing the bank’s policy or decisions.' : composed.text);
         const configPath = join(item.outputDirectory, 'client-config.json');
         const config = {
           serverUrl: definition.serverUrl,
@@ -273,19 +292,33 @@ export class StudioOrchestrator {
           },
           systemInstruction: definition.systemInstruction,
           openingBriefingTemplate: definition.openingBriefingTemplate,
-          toolDefinitionOverrides: definition.toolDefinitionOverrides,
+          toolDefinitionOverrides: item.baseline ? {} : definition.toolDefinitionOverrides,
+          ...(item.baseline ? {} : {
+            ...(definition.enableNotes === undefined ? {} : { enableNotes: definition.enableNotes }),
+            ...(definition.enableRules === undefined ? {} : { enableRules: definition.enableRules }),
+          }),
           promptFile: 'prompt.txt',
-          limits: { maxModelTurns: definition.maxModelTurns, maxToolCalls: definition.maxToolCalls, maxNoProgressTurns: definition.maxNoProgressTurns },
+          limits: {
+            maxModelTurns: definition.maxModelTurns, maxToolCalls: definition.maxToolCalls, maxNoProgressTurns: definition.maxNoProgressTurns,
+            ...(!item.baseline && definition.maxTotalTokens !== undefined ? { maxTotalTokens: definition.maxTotalTokens } : {}),
+            ...(!item.baseline && definition.maxMonthlyTokens !== undefined ? { maxMonthlyTokens: definition.maxMonthlyTokens } : {}),
+          },
           outputDirectory: 'client-run',
         };
         savePrivate(configPath, `${JSON.stringify(config, null, 2)}\n`);
         const loaded = loadClientConfig(configPath, { ...process.env, [playerEnv]: credential.token });
-        const provider = createProvider({ adapter: loaded.config.provider.adapter, ...(loaded.config.provider.baseUrl ? { baseUrl: loaded.config.provider.baseUrl } : {}), ...(loaded.modelApiKey ? { apiKey: loaded.modelApiKey } : {}), ...(loaded.config.provider.providerName ? { providerName: loaded.config.provider.providerName } : {}) });
-        // A crash during export or cleanup can leave the client complete and Studio unfinished.
-        const attached = resume && hadClientState ? EvaluationRunner.attach(loaded, provider) : undefined;
-        const runner = attached && completed(attached.getState().terminalReason) ? attached : resume && hadClientState
-          ? await EvaluationRunner.resume(loaded, provider)
-          : await EvaluationRunner.start(loaded, provider);
+        let attached: EvaluationRunner | undefined;
+        let runner: StudioRunner;
+        if (item.baseline) {
+          runner = new PassiveBaselineRunner(loaded, resume && hadClientState, definition.scenarioId !== null);
+        } else {
+          const provider = createProvider({ adapter: loaded.config.provider.adapter, ...(loaded.config.provider.baseUrl ? { baseUrl: loaded.config.provider.baseUrl } : {}), ...(loaded.modelApiKey ? { apiKey: loaded.modelApiKey } : {}), ...(loaded.config.provider.providerName ? { providerName: loaded.config.provider.providerName } : {}) });
+          // A crash during export or cleanup can leave the client complete and Studio unfinished.
+          attached = resume && hadClientState ? EvaluationRunner.attach(loaded, provider) : undefined;
+          runner = attached && completed(attached.getState().terminalReason) ? attached : resume && hadClientState
+            ? await EvaluationRunner.resume(loaded, provider)
+            : await EvaluationRunner.start(loaded, provider);
+        }
         this.runners.set(definition.id, runner);
         if (this.stopRequested.has(definition.id)) runner.requestStop();
         item.status = 'running';
@@ -316,7 +349,11 @@ export class StudioOrchestrator {
           serverStatus = (await admin.stopRun(item.runId, 'Studio model finished its attempt')).status;
         }
         const warnings: string[] = [];
-        try { await runner.collectPlayerExport(); } catch { warnings.push('Player export unavailable'); }
+        let economicMetrics: StudioEconomicPoint[] = [];
+        try {
+          economicMetrics = economicMetricsFromExport(await runner.collectPlayerExport());
+          if (!economicMetrics.length) warnings.push('Monthly economic metrics unavailable in player export');
+        } catch { warnings.push('Player export unavailable'); }
         // A resumed client may still hold a score from an earlier checkpoint.
         let scoreReport: unknown;
         try {
@@ -324,10 +361,14 @@ export class StudioOrchestrator {
           scoreReport = report?.score;
           if (!report && definition.scenarioId !== null) warnings.push('Scenario evaluation unavailable');
         } catch { warnings.push('Scenario evaluation unavailable'); }
-        const usage = estimateUsageCost(state.usageRecords, candidate.model);
+        const rawUsage = estimateUsageCost(state.usageRecords, candidate.model);
+        const usage = item.baseline ? { ...rawUsage, estimatedUsd: 0, pricingSource: 'No model calls', pricingAsOf: null } : rawUsage;
         const scenarioScore = scoreReport && typeof scoreReport === 'object'
           ? (scoreReport as Record<string, unknown>).score ?? null
           : typeof scoreReport === 'number' ? scoreReport : null;
+        const budget = !item.baseline && state.evaluationProvenance
+          ? tokenBudgetSnapshot(state.evaluationProvenance.runBudget, state.usageRecords, state.simulationStep)
+          : undefined;
         item.result = {
           terminalReason: state.terminalReason,
           serverStatus,
@@ -338,7 +379,12 @@ export class StudioOrchestrator {
           returnedModels: state.providerModels,
           evaluationProvenance: state.evaluationProvenance ?? null,
           tokenUsage: usage,
+          ...(budget?.enforced ? { tokenBudget: budget } : {}),
           scenarioScore,
+          economicMetrics,
+          baseline: Boolean(item.baseline),
+          trialIndex: item.trialIndex ?? 0,
+          seed: seedForTrial(definition, item),
           usage,
         };
         item.status = completed(state.terminalReason) ? 'completed' : 'failed';
