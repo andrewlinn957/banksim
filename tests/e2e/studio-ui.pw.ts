@@ -48,11 +48,13 @@ test.describe('Studio workspace navigation', () => {
     expect(await page.locator('#editor-panel').isVisible()).toBe(true);
   });
 
-  test('keeps advanced inputs available and preserves scenario selection through duplicate discovery events', async ({ page }) => {
+  test('shows prompt messages in order and preserves scenario selection through duplicate discovery events', async ({ page }) => {
     const { calls } = await pageWithApi(page);
-    expect(await page.locator('#system-instruction').isVisible()).toBe(false);
-    await page.getByText('Instructions & tools', { exact: true }).click();
-    expect(await page.locator('#system-instruction').isVisible()).toBe(true);
+    const fields = page.locator('#system-instruction, #briefing-template, #prompt, #objectives');
+    expect(await fields.evaluateAll(elements => elements.map(el => el.id))).toEqual(['system-instruction', 'briefing-template', 'prompt', 'objectives']);
+    for (const field of await fields.all()) await expect(field).toBeVisible();
+    const positions = await fields.evaluateAll(elements => elements.map(el => el.getBoundingClientRect().top));
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
     await page.locator('#serverUrl').fill('http://127.0.0.1:3000');
     await page.locator('#serverUrl').press('Tab');
     await page.locator('#scenario option[value="supervisory-review"]').waitFor({ state: 'attached' });
@@ -62,6 +64,7 @@ test.describe('Studio workspace navigation', () => {
     expect(calls.filter(path => path === '/api/scenarios')).toHaveLength(1);
     await page.locator('#view-prompt').click();
     expect(await page.getByRole('dialog').isVisible()).toBe(true);
+    await page.getByText('Full request payload (JSON)', { exact: true }).click();
     expect(await page.locator('#prompt-preview').innerText()).toContain('parallel_tool_calls');
     await page.locator('#close-dialog').click();
     await page.setViewportSize({ width: 390, height: 844 });
@@ -76,8 +79,12 @@ test('previews the configured tools and sends the same objectives to both candid
   await expect(page.locator('#connection-status')).toContainText('Connected');
   await page.locator('#scenario').selectOption('supervisory-review');
   await page.locator('#name').fill('Comparison');
+  await page.locator('#system-instruction').fill('Follow the player protocol.');
+  await page.locator('#briefing-template').fill('Opening position: {{briefing}}');
   await page.locator('#prompt').fill('Manage the bank.');
   await page.getByLabel('Objective', { exact: true }).fill(' Preserve liquidity. ');
+  await page.locator('#add-objective').click();
+  await page.getByLabel('Objective', { exact: true }).last().fill('Review capital.');
   await page.locator('#add-objective').click();
   await page.locator('#add-candidate').click();
   await page.locator('[data-k=model]').first().fill('mock');
@@ -85,11 +92,25 @@ test('previews the configured tools and sends the same objectives to both candid
   await page.locator('[data-k=reasoningEffort]').first().selectOption('high');
   await page.getByText('Provider & sampling settings').first().click();
   await page.locator('[data-k=adapter]').first().selectOption('mock');
-  await page.getByText('Instructions & tools', { exact: true }).click();
+  await page.getByText('Tool definitions', { exact: true }).click();
   await page.locator('#tool-overrides').fill(JSON.stringify({ get_overview: { description: 'Inspect the bank.' }, get_player_export: { enabled: false } }));
   await page.locator('#view-prompt').click();
+  const preview = await page.locator('#message-preview pre').allTextContents();
+  expect(preview).toEqual([
+    'Follow the player protocol.',
+    'Opening position: [BankSim-generated briefing JSON appears here at run time]',
+    'Manage the bank.\n\nObjectives:\n1. Preserve liquidity.\n2. Review capital.',
+  ]);
+  await page.getByText('Full request payload (JSON)', { exact: true }).click();
+  const mockPayload = JSON.parse(await page.locator('#prompt-preview').innerText());
   await page.locator('#payload-candidate').selectOption('1');
   const payload = JSON.parse(await page.locator('#prompt-preview').innerText());
+  expect(payload.input).toEqual([
+    { role: 'system', content: preview[0] },
+    { role: 'user', content: preview[1] },
+    { role: 'user', content: preview[2] },
+  ]);
+  expect(mockPayload.messages).toEqual(payload.input);
   expect(payload.tools).toContainEqual(expect.objectContaining({ name: 'get_overview', description: 'Inspect the bank.' }));
   expect(payload.tools).toContainEqual(expect.objectContaining({ name: 'list_help_topics' }));
   expect(payload.tools).not.toContainEqual(expect.objectContaining({ name: 'get_player_export' }));
@@ -98,7 +119,9 @@ test('previews the configured tools and sends the same objectives to both candid
   await page.locator('#run').click();
   const definition = parseStudioDefinition((await saved).postDataJSON());
   expect(definition.scenarioId).toEqual('supervisory-review');
-  expect(definition.objectives).toEqual(['Preserve liquidity.']);
+  expect(definition.objectives).toEqual(['Preserve liquidity.', 'Review capital.']);
+  expect(definition.systemInstruction).toBe(payload.input[0].content);
+  expect(definition.openingBriefingTemplate.replaceAll('{{briefing}}', '[BankSim-generated briefing JSON appears here at run time]')).toBe(payload.input[1].content);
   expect(composePrompt(definition).text).toEqual(payload.input[2].content);
   expect(definition.candidates[0]?.reasoningEffort).toBeUndefined();
   expect(definition.candidates[1]?.apiKeyEnv).toEqual('OPENAI_API_KEY');
