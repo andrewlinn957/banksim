@@ -5,8 +5,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkProviderKey, StudioAdminApi } from './adminApi.js';
 import { parseStudioDefinition } from './definition.js';
-import { listStoredEvals, listStoredRuns, loadStoredEval, markStoredCandidateDeleted, saveNewEval, studioRoot } from './persistence.js';
+import { listStoredEvals, listStoredRuns, loadStoredEval, markStoredCandidateDeleted, migrateStoredMetrics, saveNewEval, studioRoot } from './persistence.js';
 import { StudioOrchestrator } from './orchestrator.js';
+import { aggregateTrials } from './economics.js';
+import { readEconomicMetrics } from './economic-store.js';
 import { studioHtml } from './ui.js';
 
 const json = (res: ServerResponse, status: number, value: unknown): void => {
@@ -44,6 +46,7 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
     if (!['http:', 'https:'].includes(parsedOrigin.protocol) || parsedOrigin.origin !== configuredOrigin) throw new Error('Studio origin must be an absolute HTTP(S) origin without a path');
   }
   const allowedOrigins = new Set([`http://${host}:${port}`, `http://localhost:${port}`, ...(configuredOrigin ? [configuredOrigin] : [])]);
+  migrateStoredMetrics(root);
   const orchestrator = new StudioOrchestrator(root, adminTokenEnv);
 
   const app = createServer(async (req, res) => {
@@ -143,9 +146,8 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
         const id = artifactMatch[1]!;
         const candidateId = artifactMatch[2]!;
         const stored = loadStoredEval(root, id);
-        const candidate = stored.definition.candidates.find((item) => item.id === candidateId);
         const state = stored.manifest.candidates.find((item) => item.candidateId === candidateId);
-        if (!candidate || !state?.outputDirectory) return json(res, 404, { error: 'Candidate artifact not found' });
+        if (!state?.outputDirectory) return json(res, 404, { error: 'Candidate artifact not found' });
         const artifact = url.searchParams.get('name');
         const file = artifact === 'transcript' ? 'transcript.jsonl' : artifact === 'export' ? 'player-export.json' : artifact === 'scenario' ? 'scenario-evaluation.json' : null;
         if (!file) return json(res, 400, { error: 'Unknown artifact type' });
@@ -158,7 +160,15 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
       if (req.method === 'GET' && evalMatch) {
         const id = evalMatch[1]!;
         const stored = loadStoredEval(root, id);
-        return json(res, 200, { definition: stored.definition, manifest: stored.manifest, running: orchestrator.isRunning(id) });
+        const metrics = readEconomicMetrics(root, id);
+        // Include chart data in this HTTP response without duplicating it in manifest.json.
+        const manifest = { ...stored.manifest, candidates: stored.manifest.candidates.map(candidate => {
+          const points = metrics.get(candidate.candidateId);
+          if (!candidate.result && !points?.length) return candidate;
+          // Keep the existing response contract for charts and API consumers.
+          return { ...candidate, result: { ...candidate.result, economicMetrics: points ?? [] } };
+        }) };
+        return json(res, 200, { definition: stored.definition, manifest, aggregate: aggregateTrials(stored.definition, stored.manifest.candidates, metrics), running: orchestrator.isRunning(id) });
       }
       return json(res, 404, { error: 'Not found' });
     } catch (error) {

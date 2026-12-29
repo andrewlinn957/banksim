@@ -32,6 +32,8 @@ export interface SamplingSettings {
   reasoningEffort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   requestTimeoutMs: number;
   maxProviderRetries: number;
+  /** Per-request output ceiling; does not include provider-metered input tokens. */
+  maxOutputTokens?: number;
 }
 
 export interface ProviderRequest {
@@ -54,7 +56,7 @@ export interface EvaluationProvenance {
   reasoningEffort: SamplingSettings['reasoningEffort'] | null;
   contextManagementPolicy: string;
   runBudget: RunLimits;
-  tokenBudget: { enforced: boolean; maxInputTokens: number | null; maxOutputTokens: number | null; maxTotalTokens: number | null };
+  tokenBudget: { enforced: boolean; maxInputTokens: number | null; maxOutputTokens: number | null; maxTotalTokens: number | null; maxMonthlyTokens?: number | null };
 }
 
 export interface ProviderResponse {
@@ -79,6 +81,10 @@ export interface RunLimits {
   maxModelTurns: number;
   maxToolCalls: number;
   maxNoProgressTurns: number;
+  /** Provider-reported input + output across all calls, including cached input and reasoning output. */
+  maxTotalTokens?: number;
+  /** Provider-reported input + output in one simulated month. */
+  maxMonthlyTokens?: number;
 }
 
 export interface ProviderConfig {
@@ -111,6 +117,8 @@ export interface ClientConfig {
   systemInstruction?: string;
   openingBriefingTemplate?: string;
   toolDefinitionOverrides?: ToolDefinitionOverrides;
+  enableNotes?: boolean;
+  enableRules?: boolean;
   limits: RunLimits;
   outputDirectory: string;
 }

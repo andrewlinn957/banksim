@@ -1,10 +1,13 @@
 import type { FunctionToolDefinition, JsonObject, ToolDefinitionOverrides } from './types.js';
+import { MAX_NOTES, MAX_NOTE_LENGTH, MAX_RULES, POLICY_CONTROL_IDS, RATE_CONTROL_IDS, RULE_METRICS, RULE_OPERATORS } from './agentWorkspace.js';
 
 export const PLAYER_TOOL_NAMES = [
   'get_overview', 'get_controls', 'list_reports', 'get_report', 'list_help_topics', 'get_help', 'get_player_export',
   'update_decisions', 'queue_transaction', 'cancel_transaction', 'set_risk_appetite', 'set_safety_pause', 'advance_time',
 ] as const;
-const playerToolNameSet = new Set<string>(PLAYER_TOOL_NAMES);
+export const NOTE_TOOL_NAMES = ['read_notes', 'write_notes', 'search_notes'] as const;
+export const RULE_TOOL_NAMES = ['list_rules', 'set_rule', 'delete_rule'] as const;
+const playerToolNameSet = new Set<string>([...PLAYER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...RULE_TOOL_NAMES]);
 const retiredPlayerToolNames = new Set<string>(['preview_next_close']);
 
 export const parseToolDefinitionOverrides = (value: unknown): ToolDefinitionOverrides => {
@@ -72,13 +75,7 @@ const numberOrClearSchema = (description: string): JsonObject => ({
 });
 const functionTool = (name: string, description: string, parameters: JsonObject): FunctionToolDefinition => ({ type: 'function', function: { name, description, parameters } });
 
-const policyControls: Record<string, JsonObject> = Object.fromEntries([
-  'policy.deposit.retail_current', 'policy.deposit.term_rate', 'policy.deposit.term_tenor',
-  'policy.deposit.corporate_rate', 'policy.loan.mortgage_rate', 'policy.loan.mortgage_selectivity',
-  'policy.loan.mortgage_ltv', 'policy.loan.mortgage_fixed_period', 'policy.loan.consumer_rate',
-  'policy.loan.consumer_selectivity', 'policy.loan.corporate_rate', 'policy.loan.corporate_selectivity',
-  'policy.capital.dividend_payout',
-].map((id): [string, JsonObject] => [id, ['policy.deposit.retail_current', 'policy.deposit.term_rate', 'policy.deposit.corporate_rate', 'policy.loan.mortgage_rate', 'policy.loan.consumer_rate', 'policy.loan.corporate_rate'].includes(id)
+const policyControls: Record<string, JsonObject> = Object.fromEntries(POLICY_CONTROL_IDS.map((id): [string, JsonObject] => [id, RATE_CONTROL_IDS.some(rate => rate === id)
   ? { anyOf: [numberSchema('Absolute annual rate as a ratio, e.g. 0.035 = 3.5%.'), { type: 'string', pattern: '^spread:[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)$', description: 'Persistent signed basis-point spread, e.g. spread:-50 or spread:+125. Effective rate follows market each month, capped to 0–100%.' }] }
   : numberSchema(`Numeric value for ${id}; BankSim validates current GUI rules and limits.`)]));
 
@@ -127,7 +124,7 @@ const reportToolParameters = objectSchema({
 }, ['report_id']);
 
 /** Fixed for every request in every Eval. Current state and limits belong in tool results. */
-export const buildPlayerTools = (): FunctionToolDefinition[] => [
+export const buildPlayerTools = (options: { enableNotes?: boolean; enableRules?: boolean } = {}): FunctionToolDefinition[] => [
   functionTool('get_overview', 'Compact current state: numeric financials, ratios, period and compliance. Full detail: get_report.', objectSchema({})),
   functionTool('get_controls', 'Read current values, valid choices, current transaction and risk limits, pending actions, months remaining and control rules.', objectSchema({})),
   functionTool('list_reports', 'List player-visible reports and current availability.', objectSchema({})),
@@ -158,7 +155,21 @@ export const buildPlayerTools = (): FunctionToolDefinition[] => [
     }, ['cet1', 'leverage', 'lcr', 'nsfr', 'irrbbEveLimit']), { type: 'null' }] },
   }, ['targets'])),
   functionTool('set_safety_pause', 'Set the player safety-pause preference for automatic time advancement.', objectSchema({ enabled: { type: 'boolean' } }, ['enabled'])),
-  functionTool('advance_time', 'Advance monthly closes. BankSim enforces the current simulation horizon, operational limit, stop reasons and safety pause; get_controls reports the remaining horizon and close boundaries.', objectSchema({
+  functionTool('advance_time', 'Advance monthly closes. BankSim enforces the current simulation horizon, operational limit, stop reasons and safety pause; get_controls reports the remaining horizon and close boundaries.' + (options.enableRules ? ' If recurring decision rules exist, request exactly one month per call; the client evaluates each rule before that close.' : ''), objectSchema({
     months: { type: 'integer', minimum: 1 },
   }, ['months'])),
+  ...(options.enableNotes ? [
+    functionTool('read_notes', 'Read a note by key, or omit key to list note keys. Notes are private to this run, remain available after context truncation and resume, and have no effect on BankSim state.', objectSchema({ key: stringSchema('Note key; omit to list available notes.') })),
+    functionTool('write_notes', `Create or replace a note by key, or delete it with null text. Limits: ${MAX_NOTES} notes and ${MAX_NOTE_LENGTH} characters per note.`, objectSchema({ key: stringSchema('Stable note key (1–80 letters, digits, underscores, dots, colons or hyphens).'), text: { anyOf: [{ type: 'string', maxLength: MAX_NOTE_LENGTH }, { type: 'null' }] } }, ['key', 'text'])),
+    functionTool('search_notes', 'Case-insensitive literal substring search over local note keys and text, returning short previews (use read_notes for full text).', objectSchema({ query: { type: 'string', minLength: 1, maxLength: 200 } }, ['query'])),
+  ] : []),
+  ...(options.enableRules ? [
+    functionTool('list_rules', 'Read active recurring rules and when each was last evaluated. Conditions are checked against the compact opening/current bank data before each requested monthly close; non-matching rules are ignored.', objectSchema({})),
+    functionTool('set_rule', `Create or replace a recurring rule (max ${MAX_RULES}). It evaluates only once per simulation month before advance_time(1), in lexicographic ID order against a fresh player-visible overview. Matching rules update standing policies using BankSim's ordinary validation and consume an additional tool call each. Later rules can overwrite earlier policy settings. Rules cannot trade, submit transaction drafts, access other runs, or execute arbitrary code. A failed or rejected policy update is returned with the advance result; the client never treats it as accepted.`, objectSchema({
+      id: stringSchema('Stable rule ID (1–80 letters, digits, underscores, dots, colons or hyphens).'),
+      condition: objectSchema({ metric: { type: 'string', enum: [...RULE_METRICS] }, operator: { type: 'string', enum: [...RULE_OPERATORS] }, threshold: numberSchema('Compare against the compact overview value in its reported units; ratios use decimals.') }, ['metric', 'operator', 'threshold']),
+      controls: { ...objectSchema(policyControls), minProperties: 1, description: 'Standing policy updates; identical IDs, values and validation to update_decisions.controls.' },
+    }, ['id', 'condition', 'controls'])),
+    functionTool('delete_rule', 'Remove a recurring rule; does not undo a previously applied standing policy.', objectSchema({ id: stringSchema('Existing rule ID.') }, ['id'])),
+  ] : []),
 ];

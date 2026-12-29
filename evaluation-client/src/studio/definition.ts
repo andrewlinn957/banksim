@@ -68,6 +68,20 @@ export const parseStudioDefinition = (value: unknown): StudioDefinition => {
     if (!Number.isSafeInteger(item) || (item as number) < min || (item as number) > max) throw new Error(`${field} must be an integer from ${min} to ${max}`);
     return item as number;
   };
+  const flag = (field: string): boolean | undefined => {
+    if (raw[field] === undefined) return undefined;
+    if (typeof raw[field] !== 'boolean') throw new Error(`${field} must be a boolean`);
+    return raw[field];
+  };
+  const seed = integer('seed', 0, Number.MAX_SAFE_INTEGER, 1);
+  const trialCount = integer('trialCount', 1, 20, 1);
+  const includePassiveBaseline = flag('includePassiveBaseline');
+  const enableNotes = flag('enableNotes');
+  const enableRules = flag('enableRules');
+  if (seed > Number.MAX_SAFE_INTEGER - (trialCount - 1)) throw new Error('Seed range exceeds the maximum safe integer');
+  if (includePassiveBaseline && candidates.some((item) => item.id.toLowerCase() === '__passive_baseline__')) throw new Error('Candidate ID is reserved for the passive baseline');
+  const maxTotalTokens = raw.maxTotalTokens === undefined ? undefined : integer('maxTotalTokens', 1, 1_000_000_000_000);
+  const maxMonthlyTokens = raw.maxMonthlyTokens === undefined ? undefined : integer('maxMonthlyTokens', 1, 1_000_000_000_000);
   const startDate = text(raw.startDate, 'startDate', 40);
   const date = startDate.slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(startDate) ||
@@ -88,7 +102,13 @@ export const parseStudioDefinition = (value: unknown): StudioDefinition => {
     objectives,
     serverUrl: url(raw.serverUrl, 'serverUrl', true),
     scenarioId: raw.scenarioId === null ? null : text(raw.scenarioId, 'scenarioId', 128),
-    seed: integer('seed', 0, Number.MAX_SAFE_INTEGER, 1),
+    seed,
+    ...(raw.trialCount === undefined ? {} : { trialCount }),
+    ...(includePassiveBaseline === undefined ? {} : { includePassiveBaseline }),
+    ...(enableNotes === undefined ? {} : { enableNotes }),
+    ...(enableRules === undefined ? {} : { enableRules }),
+    ...(maxTotalTokens === undefined ? {} : { maxTotalTokens }),
+    ...(maxMonthlyTokens === undefined ? {} : { maxMonthlyTokens }),
     startDate: new Date(startDate).toISOString(),
     horizonMonths: integer('horizonMonths', 1, 120),
     maxModelTurns: integer('maxModelTurns', 1, 100_000, 1000),

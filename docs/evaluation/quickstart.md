@@ -12,7 +12,7 @@ Open [Eval Studio](http://127.0.0.1:4179/). The launcher builds the client and g
 
 ## First run without provider charges
 
-1. In **New Eval**, enter a name and a shared prompt such as “Check the evaluation workflow.” Add “Close one month” as a temporary objective.
+1. In **New Eval**, enter a name and a task instruction such as “Check the evaluation workflow.” Add “Close one month” as a temporary objective.
 2. Choose **Sandbox opening** and set the horizon to **1** month.
 3. Open **Provider & sampling settings** and select **Deterministic mock** as the adapter. Enter `banksim-mock-v1` as the model ID.
 4. Choose **Save and run Eval**. Check for `horizon_reached`, month 1, two model turns and five tool calls. Open **Historical runs** to inspect the transcript and player export.
@@ -23,15 +23,21 @@ The mock follows a fixed one-month script regardless of the prompt. A longer hor
 
 Set the provider key in the launching shell or secret manager before starting Studio. The default variable for OpenAI is `OPENAI_API_KEY`. Keep the key itself out of form fields. Use **OpenAI Responses API** with an explicit model ID, or choose Chat Completions for a compatible provider. Leave optional sampling and reasoning settings blank unless the model supports them.
 
-Write your task in **Shared prompt** and put the criteria you want the player to see in the objectives. **View prompt** previews the request. Keep any private grading criteria outside the prompt. Sandbox runs have no automatic score. A named scenario can supply its own BankSim score. Neither the prompt nor the objectives define an automatic ranking.
+The **Prompt construction** panel follows the initial message order: system instruction, opening briefing template, then task instruction and numbered objectives. Leave the first two fields at their defaults unless you want to customise the player protocol or opening context. Write your task in **Task instruction** and put the criteria you want the player to see in the objectives. **View prompt** previews those messages in order; expand **Full request payload (JSON)** to inspect the tools and model request. Keep any private grading criteria outside the prompt. Sandbox runs have no automatic score. A named scenario can supply its own BankSim score. Neither the prompt nor the objectives define an automatic ranking.
 
-Use **+ Add model** for each candidate. Studio runs them sequentially with the same opening, scenario, seed, date, horizon and budgets. Compare terminal reasons and months completed before interpreting results. `model_finished` can mean the player stopped early. Token costs are estimates. Start with a small turn budget because a turn limit does not cap spend.
+Use **+ Add model** for each candidate. Set **Trials per model** and **First simulation seed**. Trial 1 uses that seed, trial 2 uses the next seed, and so on. Every model and the optional do-nothing baseline use identical opening conditions within a trial. Models run sequentially; the run count is shown before launch, and each model run may incur separate API charges. The passive baseline advances with unchanged policies and uses no LLM.
+
+Persistent notes and recurring decision rules are enabled by default for new Evals and can be disabled under **Agent capabilities**. Notes and rules are private to each run; no information carries over to another trial. Recurring rules are bounded conditional standing policy changes evaluated at monthly closes, subject to existing player validation.
+
+Under **Start conditions & run limits**, optionally set total and monthly token budgets per model run. Provider-reported input and output tokens are counted, including cached input and reasoning tokens once. The provider can exceed its remaining allowance in one request (input token counts are known only after the reply). Responses that overshoot the allowance are retained for audit but their decisions are discarded. Lifetime exhaustion stops the run; monthly exhaustion advances with existing policies and any registered rules until the allowance resets. Unaccounted usage stops capped attempts. Provider retries are disabled when a token budget is active. Token costs are estimates.
+
+**Historical runs** shows individual trial results, economic trajectories and grouped statistics for comparable full-horizon results. Compare terminal reasons and months completed before interpreting results: a model can stop early. Paired comparisons with the baseline use matched seeds and full-horizon results. Economic data uses the simulation's player export rather than model claims.
 
 **Stop after current safe step** pauses the comparison. Wait for Studio to finish saving, then use **Resume unfinished candidates** to continue an interrupted attempt. A lost provider reply can leave a recorded gap. Replaying the simulation verifies the actions the server received and does not recover the missing reply.
 
 ## Storage and audit
 
-Use Ctrl-C to shut down. The database and private artifacts persist under `~/.banksim-eval`. Set `BANKSIM_EVAL_HOME` to change the directory. For separate installations use distinct data directories and ports (`BANKSIM_LOCAL_API_PORT` and `BANKSIM_EVAL_STUDIO_PORT`). Keep the same API port, server build, Node version and lockfile when resuming. Finish or explicitly stop active runs before upgrading. If an upgrade is blocked, return to the previous release to finish those runs. Back up the data directory before upgrading. Older builds cannot read newly compressed checkpoint rows.
+Use Ctrl-C to shut down. The database and private artifacts persist under `~/.banksim-eval`. Set `BANKSIM_EVAL_HOME` to change the directory. For separate installations use distinct data directories and ports (`BANKSIM_LOCAL_API_PORT` and `BANKSIM_EVAL_STUDIO_PORT`). Keep the same API port, server build, Node version and lockfile when resuming. Finish or explicitly stop active runs before upgrading. If an upgrade is blocked, return to the previous release to finish those runs. Back up the data directory before upgrading. Older builds cannot read newly compressed checkpoint rows. Studio also stores economic histories in `evals/metrics.sqlite`; on upgrade, saved legacy histories are imported automatically. Keep the full data directory, including SQLite and original player exports, together when making backups or moving installations.
 
 For a joined private audit, start the launcher with `BANKSIM_LOCAL_ADMIN_TOKEN` set to a fresh secret, for example with `export BANKSIM_LOCAL_ADMIN_TOKEN="$(openssl rand -hex 32)"`. You can restart with this variable after a run. In a second shell with the same secret, set `RUN_ID`, `EVAL_ID` and `CANDIDATE_ID` from the Eval manifest and run the following commands.
 

@@ -6,6 +6,8 @@ import { BankSimApiClient, ApiTransportError, type HttpResult } from './api.js';
 import { applyPlayerToolDefinitionOverrides, buildPlayerTools } from './tools.js';
 import { DEFAULT_OPENING_BRIEFING_TEMPLATE, PLAYER_PROTOCOL_INSTRUCTIONS, SYSTEM_INSTRUCTION_VERSION } from './protocol.js';
 import { publicConfigSnapshot } from './config.js';
+import { deleteRule, evaluateRule, MAX_EVALUATED_IDS_PER_STEP, readNotes, searchNotes, setRule, writeNotes } from './agentWorkspace.js';
+import { tokenBudgetSnapshot, tokenBudgetProvenance, tokenBudgetMessage, reportedTotalTokens, providerOutputTokenLimit } from './token-budget.js';
 import {
   appendTranscript,
   hashProviderInput,
@@ -42,7 +44,7 @@ const evaluationProvenance = (loaded: LoadedConfig, provider: ModelProvider): Ev
   reasoningEffort: loaded.config.provider.reasoningEffort ?? null,
   contextManagementPolicy: CONTEXT_MANAGEMENT_POLICY,
   runBudget: structuredClone(loaded.config.limits),
-  tokenBudget: { enforced: false, maxInputTokens: null, maxOutputTokens: null, maxTotalTokens: null },
+  tokenBudget: tokenBudgetProvenance(loaded.config.limits),
 });
 
 interface BootstrapData {
@@ -131,7 +133,7 @@ export class EvaluationRunner {
     this.api = new BankSimApiClient(loaded.config.serverUrl, loaded.config.runId, loaded.playerToken, 300_000);
     this.files = files;
     this.state = state;
-    this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools(), loaded.config.toolDefinitionOverrides);
+    this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools({ ...(loaded.config.enableNotes ? { enableNotes: true } : {}), ...(loaded.config.enableRules ? { enableRules: true } : {}) }), loaded.config.toolDefinitionOverrides);
   }
 
   static async start(loaded: LoadedConfig, provider: ModelProvider): Promise<EvaluationRunner> {
@@ -180,11 +182,13 @@ export class EvaluationRunner {
         json(previousConfig.runId) !== json(nextConfig.runId) ||
         !isDeepStrictEqual(previousProvider, nextProvider) ||
         (previousProvenance !== undefined && json({ ...previousProvenance, runBudget: undefined }) !== json({ ...nextProvenance, runBudget: undefined })) ||
-        !isDeepStrictEqual(previousConfig.toolDefinitionOverrides ?? {}, nextConfig.toolDefinitionOverrides ?? {})) {
+        !isDeepStrictEqual(previousConfig.toolDefinitionOverrides ?? {}, nextConfig.toolDefinitionOverrides ?? {}) ||
+        Boolean(previousConfig.enableNotes) !== Boolean(nextConfig.enableNotes) || Boolean(previousConfig.enableRules) !== Boolean(nextConfig.enableRules)) {
       throw new Error('Server, run ID, provider settings, adapter provenance or player-tool definitions differ from the saved attempt; resume with the original settings.');
     }
     const previousLimits = asRecord(previousConfig.limits);
     const nextLimits = asRecord(nextConfig.limits);
+    if (previousLimits.maxTotalTokens !== nextLimits.maxTotalTokens || previousLimits.maxMonthlyTokens !== nextLimits.maxMonthlyTokens) throw new Error('Token budgets are fixed for an attempt; resume with original caps.');
     const limitsChanged = json(previousLimits) !== json(nextLimits);
     if (limitsChanged) {
       for (const key of ['maxModelTurns', 'maxToolCalls', 'maxNoProgressTurns']) {
@@ -373,7 +377,14 @@ export class EvaluationRunner {
         role: 'system',
         content: `Resume notice (${PROVIDER_GAP_NOTICE_VERSION}): the previous provider request may have completed, but its response was not saved. No tool call from that missing response was executed by this client. Do not infer what it said; continue from the saved messages and current BankSim information.`,
       });
+      const unknownStep = this.state.pendingProviderRequest.simulationStep ?? this.state.simulationStep;
       delete this.state.pendingProviderRequest;
+      if (tokenBudgetSnapshot(this.loaded.config.limits, this.state.usageRecords, this.state.simulationStep).enforced) {
+        this.state.usageRecords.push({ usage: null, simulationStep: unknownStep, reason: 'provider_response_missing' });
+        // Clearing a missing request and recording unknown usage must be one durable save.
+        await this.finish('token_usage_unknown', { phase: 'resume_provider_gap' });
+        return this.state;
+      }
       saveRunState(this.files, this.state);
     }
     if (this.state.pendingToolTurn) await this.processPendingToolTurn();
@@ -416,11 +427,23 @@ export class EvaluationRunner {
         }
 
         if (this.stopRequested) { await this.finish('interrupted'); break; }
+        const tokenBudget = tokenBudgetSnapshot(this.loaded.config.limits, this.state.usageRecords, this.state.simulationStep);
+        if (tokenBudget.enforced && tokenBudget.unknownUsageRecords > 0) { await this.finish('token_usage_unknown', { tokenBudget }); break; }
+        const minimumProviderOutput = this.loaded.config.provider.adapter === 'openai-responses' ? 16 : 1;
+        if (tokenBudget.remainingTotalTokens !== null && tokenBudget.remainingTotalTokens < minimumProviderOutput) { await this.finish('budget_exhausted', { budget: 'maxTotalTokens', tokenBudget }); break; }
+        if (tokenBudget.remainingMonthlyTokens !== null && tokenBudget.remainingMonthlyTokens < minimumProviderOutput) {
+          await this.advanceForMonthlyTokenLockout(tokenBudget);
+          continue;
+        }
+        const outputTokenLimit = providerOutputTokenLimit(tokenBudget.remainingTokens);
+        const requestMessages = prepareMessagesForProvider(this.state.messages, this.state.evaluationProvenance?.contextManagementPolicy);
+        const budgetMessage = tokenBudgetMessage(tokenBudget);
+        if (budgetMessage) requestMessages.push(budgetMessage);
         turnId = randomUUID();
         const turnNumber = this.state.modelTurns + 1;
         const request: ProviderRequest = {
           model: this.loaded.config.provider.model,
-          messages: prepareMessagesForProvider(this.state.messages, this.state.evaluationProvenance?.contextManagementPolicy),
+          messages: requestMessages,
           tools: structuredClone(this.tools),
           sampling: {
             ...(this.loaded.config.provider.temperature !== undefined ? { temperature: this.loaded.config.provider.temperature } : {}),
@@ -428,14 +451,15 @@ export class EvaluationRunner {
             ...(this.loaded.config.provider.seed !== undefined ? { seed: this.loaded.config.provider.seed } : {}),
             ...(this.loaded.config.provider.reasoningEffort !== undefined ? { reasoningEffort: this.loaded.config.provider.reasoningEffort } : {}),
             requestTimeoutMs: this.loaded.config.provider.requestTimeoutMs,
-            maxProviderRetries: this.loaded.config.provider.maxProviderRetries,
+            maxProviderRetries: tokenBudget.enforced ? 0 : this.loaded.config.provider.maxProviderRetries,
+            ...(outputTokenLimit !== undefined ? { maxOutputTokens: outputTokenLimit } : {}),
           },
         };
         const inputHash = hashProviderInput(request);
         const messageChars = JSON.stringify(request.messages).length;
         const toolSchemaChars = JSON.stringify(request.tools).length;
         this.state.modelTurns += 1;
-        this.state.pendingProviderRequest = { turnId, turnNumber, messages: request.messages, tools: request.tools, startedAt: now(), inputHash };
+        this.state.pendingProviderRequest = { turnId, turnNumber, messages: request.messages, tools: request.tools, startedAt: now(), inputHash, simulationStep: this.state.simulationStep };
         saveRunState(this.files, this.state);
         appendTranscript(this.files, 'model_request', {
           turnId, turnNumber, adapter: this.provider.info.adapter, requestedModel: request.model,
@@ -458,6 +482,7 @@ export class EvaluationRunner {
         const eventId = `model-response-${turnId}`;
         if (!hasTranscriptEvent(this.files, eventId)) savePlayerResponse(this.files, this.state, response);
       }
+      const providerSimulationStep = this.state.pendingProviderRequest?.simulationStep ?? this.state.simulationStep;
       delete this.state.pendingProviderResponse;
       delete this.state.pendingProviderRequest;
       if (response.returnedModel && !this.state.providerModels.includes(response.returnedModel)) this.state.providerModels.push(response.returnedModel);
@@ -466,8 +491,28 @@ export class EvaluationRunner {
         requestedModel: response.requestedModel, returnedModel: response.returnedModel,
         reasoningEffort: this.state.evaluationProvenance?.reasoningEffort ?? null,
         contextManagementPolicy: this.state.evaluationProvenance?.contextManagementPolicy,
-        usage: response.usage, latencyMs: response.latencyMs,
+        usage: response.usage, latencyMs: response.latencyMs, simulationStep: providerSimulationStep,
       });
+      const budgetAfterResponse = tokenBudgetSnapshot(this.loaded.config.limits, this.state.usageRecords, this.state.simulationStep);
+      if (budgetAfterResponse.enforced && reportedTotalTokens(response.usage) === null) {
+        await this.finish('token_usage_unknown', { tokenBudget: budgetAfterResponse });
+        break;
+      }
+      if (response.finishReason === 'token_budget_truncated') {
+        saveRunState(this.files, this.state);
+        const minimumProviderOutput = this.loaded.config.provider.adapter === 'openai-responses' ? 16 : 1;
+        if (budgetAfterResponse.remainingTokens !== null && budgetAfterResponse.remainingTokens < minimumProviderOutput) continue;
+        await this.finish('budget_exhausted', { budget: 'provider_output_limit', tokenBudget: budgetAfterResponse });
+        break;
+      }
+      // A response may cross the cap due to its input tokens; do not execute
+      // any decisions from a response beyond the configured budget.
+      if (budgetAfterResponse.enforced && ((budgetAfterResponse.maxTotalTokens !== null && budgetAfterResponse.usedTotalTokens > budgetAfterResponse.maxTotalTokens) ||
+        (budgetAfterResponse.maxMonthlyTokens !== null && budgetAfterResponse.usedMonthlyTokens > budgetAfterResponse.maxMonthlyTokens))) {
+        appendTranscript(this.files, 'model_tool_calls_not_executed', { turnId, reason: 'token_budget_exceeded', tokenBudget: budgetAfterResponse });
+        saveRunState(this.files, this.state);
+        continue;
+      }
       const calls = response.message.tool_calls ?? [];
       if (calls.length === 0) {
         this.state.messages.push(response.message);
@@ -508,6 +553,11 @@ export class EvaluationRunner {
         });
         if (!retryable || attempt >= maximumAttempts) {
           delete this.state.pendingProviderRequest;
+          if (tokenBudgetSnapshot(this.loaded.config.limits, this.state.usageRecords, this.state.simulationStep).enforced) {
+            this.state.usageRecords.push({ turnId, simulationStep: this.state.simulationStep, usage: null, reason: 'provider_failure' });
+            await this.finish('token_usage_unknown', { turnId, turnNumber, failureKind });
+            return null;
+          }
           await this.finish(failureKind === 'timeout' ? 'provider_timeout' : 'provider_error', { turnId, turnNumber, attempts: attempt, statusCode, failureKind });
           return null;
         }
@@ -581,13 +631,13 @@ export class EvaluationRunner {
       }
       let toolResult: unknown;
       try {
-        if (savedCommand) toolResult = await this.reconcileOutstandingCommand();
+        if (savedCommand && !this.state.pendingRuleAdvance) toolResult = await this.reconcileOutstandingCommand();
         else {
           const args = JSON.parse(call.function.arguments || '{}') as unknown;
           toolResult = await this.executeTool(call, args, pending);
         }
       } catch (error) {
-        if (error instanceof ApiTransportError || this.state.outstandingCommand) {
+        if (error instanceof ApiTransportError || this.state.outstandingCommand || this.state.pendingRuleAdvance) {
           appendTranscript(this.files, 'player_request_uncertain', { turnId: pending.turnId, toolCallId: call.id, toolName: call.function.name, message: error instanceof Error ? error.message : 'Unknown command error' });
           await this.finish('interrupted', { outstandingCommandId: this.state.outstandingCommand?.commandId ?? null });
           return;
@@ -602,10 +652,12 @@ export class EvaluationRunner {
       if (this.isTerminalServerStatus()) break;
     }
     if (pending.nextToolIndex >= pending.calls.length || this.isTerminalServerStatus()) {
-      this.state.messages.push(pending.assistantMessage, ...pending.toolResponses);
       const advanced = this.state.simulationStep > pending.simulationStepAtStart;
+      if (pending.harnessGenerated === 'monthly_token_lockout') {
+        this.state.messages.push({ role: 'system', content: `Harness notice: the monthly token allowance was exhausted at simulation step ${pending.simulationStepAtStart}. The harness attempted one monthly close without a model decision; current step ${this.state.simulationStep}, server status ${this.state.serverStatus}. Re-read current state before making further decisions.` });
+      } else this.state.messages.push(pending.assistantMessage, ...pending.toolResponses);
       this.state.noProgressTurns = advanced ? 0 : this.state.noProgressTurns + 1;
-      appendTranscript(this.files, 'model_turn_completed', {
+      appendTranscript(this.files, pending.harnessGenerated ? 'harness_turn_completed' : 'model_turn_completed', {
         turnId: pending.turnId, toolCalls: pending.calls.length,
         simulationStepBefore: pending.simulationStepAtStart, simulationStepAfter: this.state.simulationStep,
         noProgressTurns: this.state.noProgressTurns,
@@ -613,6 +665,7 @@ export class EvaluationRunner {
       delete this.state.pendingToolTurn;
       saveRunState(this.files, this.state);
       if (this.isTerminalServerStatus()) await this.finish(this.state.serverStatus);
+      else if (pending.harnessGenerated && !advanced) await this.finish('budget_exhausted', { budget: 'maxMonthlyTokens', reason: 'lockout_advance_failed' });
       else if (this.state.noProgressTurns >= this.loaded.config.limits.maxNoProgressTurns) {
         await this.finish('budget_exhausted', { budget: 'maxNoProgressTurns', simulationStep: this.state.simulationStep });
       }
@@ -629,6 +682,15 @@ export class EvaluationRunner {
     }
     if (!isRecord(argsValue)) throw new Error('Tool arguments must be a JSON object');
     switch (name) {
+      case 'read_notes': return readNotes(this.state.agentNotes ?? [], args);
+      case 'write_notes': return writeNotes(this.state.agentNotes ??= [], args, this.state.simulationStep);
+      case 'search_notes': return searchNotes(this.state.agentNotes ?? [], args);
+      case 'list_rules': return { ok: true, rules: this.state.decisionRules ?? [], evaluatedThisStep: this.state.evaluatedRules?.simulationStep === this.state.simulationStep ? this.state.evaluatedRules.ids : [] };
+      case 'set_rule': {
+        if (!['advance_time', 'update_decisions'].every(required => this.tools.some(tool => tool.function.name === required))) throw new Error('Recurring rules require enabled advance_time and update_decisions tools.');
+        return setRule(this.state.decisionRules ??= [], args);
+      }
+      case 'delete_rule': return deleteRule(this.state.decisionRules ??= [], args);
       case 'get_overview': return this.executeReadTool(toolCallId, name, '/agent/overview', undefined, (data) => {
         this.observe(data); this.currentOverview = asRecord(data.agentOverview);
       });
@@ -676,11 +738,74 @@ export class EvaluationRunner {
       case 'cancel_transaction': return this.executeMutationTool(call, turn, 'cancel_transaction', { transaction_id: args.transaction_id });
       case 'set_risk_appetite': return this.executeMutationTool(call, turn, 'set_risk_appetite', { targets: args.targets });
       case 'set_safety_pause': return this.executeMutationTool(call, turn, 'set_safety_pause', { enabled: args.enabled });
-      case 'advance_time': return this.executeMutationTool(call, turn, 'advance_time', { months: args.months });
+      case 'advance_time': return this.state.pendingRuleAdvance || this.state.decisionRules?.length ? this.executeRuleAdvance(call, turn, args) : this.executeMutationTool(call, turn, 'advance_time', { months: args.months });
       default:
         appendTranscript(this.files, 'unregistered_model_tool_rejected', { turnId: turn.turnId, toolCallId, toolName: name });
         return { ok: false, error: 'This tool is not registered in the BankSim player client.' };
     }
+  }
+
+  private async advanceForMonthlyTokenLockout(tokenBudget: ReturnType<typeof tokenBudgetSnapshot>): Promise<void> {
+    const turnId = randomUUID();
+    const call: ToolCall = { id: randomUUID(), type: 'function', function: { name: 'advance_time', arguments: '{"months":1}' } };
+    this.state.pendingToolTurn = {
+      turnId, assistantMessage: { role: 'assistant', content: null, tool_calls: [call] }, calls: [call], nextToolIndex: 0,
+      toolResponses: [], countedCallIds: [], simulationStepAtStart: this.state.simulationStep, harnessGenerated: 'monthly_token_lockout',
+    };
+    saveRunState(this.files, this.state);
+    appendTranscript(this.files, 'harness_token_lockout_advance', { turnId, simulationStep: this.state.simulationStep, tokenBudget, toolCall: call });
+    await this.processPendingToolTurn();
+  }
+
+  private async executeRuleAdvance(call: ToolCall, turn: PendingToolTurn, args: RecordValue): Promise<unknown> {
+    if (args.months !== 1) throw new Error('Recurring decision rules are evaluated at monthly boundaries. Request advance_time with months=1 while any rules are active.');
+    let plan = this.state.pendingRuleAdvance;
+    if (!plan) {
+      const overview = this.requireRead(await this.read('/agent/overview'), 'Rule evaluation overview');
+      this.validateAssignedLimits(overview);
+      if (overview.revision !== this.state.revision || overview.simulationStep !== this.state.simulationStep) throw new Error('Bank state changed unexpectedly before rule evaluation. Refresh BankSim information and retry.');
+      this.observe(overview);
+      this.currentOverview = asRecord(overview.agentOverview);
+      if (this.state.evaluatedRules?.simulationStep !== this.state.simulationStep) this.state.evaluatedRules = { simulationStep: this.state.simulationStep, ids: [] };
+      const available = (this.state.decisionRules ?? []).filter(rule => !this.state.evaluatedRules!.ids.includes(rule.id)).sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+      if (this.state.evaluatedRules.ids.length + available.length > MAX_EVALUATED_IDS_PER_STEP) throw new Error('Monthly limit on evaluated rule IDs reached; delete unevaluated rules or advance without them.');
+      const evaluations = available.map(rule => evaluateRule(rule, this.currentOverview));
+      const required = evaluations.filter(evaluation => evaluation.matched).length;
+      const remainingModelCalls = turn.calls.length - turn.countedCallIds.length;
+      if (required + remainingModelCalls > this.loaded.config.limits.maxToolCalls - this.state.toolCalls) throw new Error('Remaining tool-call budget cannot execute all matching rules and pending requested tools; remove rules or advance fewer actions.');
+      plan = this.state.pendingRuleAdvance = { toolCallId: call.id, turnId: turn.turnId, simulationStep: this.state.simulationStep, evaluations, nextRuleIndex: 0, results: [] };
+      this.state.evaluatedRules.ids.push(...evaluations.map(evaluation => evaluation.id));
+      saveRunState(this.files, this.state);
+      appendTranscript(this.files, 'recurring_rule_evaluation', { turnId: turn.turnId, toolCallId: call.id, simulationStep: plan.simulationStep, evaluations });
+    }
+    if (plan.toolCallId !== call.id || plan.turnId !== turn.turnId) throw new Error('Saved recurring rule plan does not match the pending advance.');
+    while (plan.nextRuleIndex < plan.evaluations.length) {
+      if (this.stopRequested) throw new ApiTransportError('Stop requested before the next recurring rule action. Resume to continue the durable rule plan.');
+      const evaluation = plan.evaluations[plan.nextRuleIndex]!;
+      if (evaluation.matched) {
+        const expectedName = `recurring_rule:${evaluation.id}`;
+        const outstanding = this.state.outstandingCommand;
+        if (outstanding && outstanding.toolName !== expectedName) throw new Error('Saved rule command does not match the active rule; refusing to issue another mutation.');
+        if (!outstanding && this.state.toolCalls >= this.loaded.config.limits.maxToolCalls) throw new Error('Tool-call budget exhausted before applying a recurring rule.');
+        if (!outstanding) this.state.toolCalls += 1;
+        const result = outstanding ? await this.reconcileOutstandingCommand() : await this.executeMutationTool({ ...call, function: { ...call.function, name: expectedName } }, turn, 'update_decisions', { controls: evaluation.rule.controls });
+        plan.results.push({ id: evaluation.id, result });
+        delete this.state.outstandingCommand;
+        appendTranscript(this.files, 'recurring_rule_action', { turnId: turn.turnId, toolCallId: call.id, simulationStep: plan.simulationStep, ruleId: evaluation.id, result });
+        // The result, cleared command and rule cursor are saved together below.
+      }
+      plan.nextRuleIndex += 1;
+      saveRunState(this.files, this.state);
+    }
+    if (this.stopRequested) throw new ApiTransportError('Stop requested before the monthly close. Resume to continue the durable rule plan.');
+    const outstanding = this.state.outstandingCommand;
+    if (outstanding && outstanding.toolName !== 'advance_time') throw new Error('Saved advance command does not match the current rule plan.');
+    const advanceResult = outstanding ? await this.reconcileOutstandingCommand() : await this.executeMutationTool(call, turn, 'advance_time', { months: 1 });
+    const result = { ...asRecord(advanceResult), recurringRules: { evaluations: plan.evaluations.map(({ rule: _rule, ...evaluation }) => evaluation), actions: plan.results } };
+    delete this.state.pendingRuleAdvance;
+    // The normal tool-turn save persists this with the advance response and
+    // clears outstandingCommand atomically, so an interrupted close is never resent.
+    return result;
   }
 
   private requireString(value: unknown, field: string): string {
@@ -791,7 +916,7 @@ export class EvaluationRunner {
   }
 
   private async reconcileAtResume(): Promise<void> {
-    if (this.state.outstandingCommand && !this.state.pendingToolTurn) {
+    if ((this.state.outstandingCommand || this.state.pendingRuleAdvance) && !this.state.pendingToolTurn) {
       throw new Error('Saved command has no pending model turn; refusing to issue or discard a mutation.');
     }
     try {

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -8,6 +8,8 @@ import { EvaluationRunner } from '../src/runner';
 import { StudioAdminApi } from '../src/studio/adminApi';
 import { parseStudioDefinition } from '../src/studio/definition';
 import { StudioOrchestrator } from '../src/studio/orchestrator';
+import { readEconomicMetrics } from '../src/studio/economic-store';
+import type { StudioEconomicPoint } from '../src/studio/types';
 import { loadStoredEval, saveNewEval, studioRoot, updateStoredEval } from '../src/studio/persistence';
 
 const definition = {
@@ -110,3 +112,118 @@ it('stops the whole queue, resumes matched runs and recovers finalisation withou
     rmSync(directory, { recursive: true, force: true });
   }
 }, 60_000);
+
+it('runs matched seed blocks with passive baselines, full-horizon metrics, and isolated artifacts', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'banksim-studio-trials-'));
+  const root = studioRoot(directory);
+  const store = new EvaluationStore(':memory:');
+  const server = await createBankSimServer({ store, adminToken, engineVersion: 'trials-v1', logger: false });
+  try {
+    const serverUrl = await server.listen({ host: '127.0.0.1', port: 0 });
+    vi.stubEnv('BANKSIM_LOCAL_API_URL', serverUrl);
+    vi.stubEnv('STUDIO_TEST_ADMIN', adminToken);
+    const studio = new StudioOrchestrator(root, 'STUDIO_TEST_ADMIN');
+    const saved = saveNewEval(root, parseStudioDefinition({
+      ...definition, serverUrl, scenarioId: null, horizonMonths: 1, trialCount: 2, includePassiveBaseline: true,
+      maxTotalTokens: 10_000, maxMonthlyTokens: 5_000, candidates: definition.candidates.slice(0, 1),
+    }));
+    const expected = saved.manifest.candidates.map(item => [item.modelCandidateId, item.seed, Boolean(item.baseline)]);
+    expect(expected).toEqual([['first', 93, false], ['__passive_baseline__', 93, true], ['first', 94, false], ['__passive_baseline__', 94, true]]);
+    await studio.run(definition.id);
+    const finished = loadStoredEval(root, definition.id);
+    expect(finished.manifest.status).toBe('completed');
+    expect(new Set(finished.manifest.candidates.map(item => item.runId)).size).toBe(4);
+    expect(new Set(finished.manifest.candidates.map(item => item.outputDirectory)).size).toBe(4);
+    expect(Object.keys(finished.manifest.runManifestHashes ?? {})).toEqual(['0', '1']);
+    const metrics = readEconomicMetrics(root, definition.id);
+    expect(metrics.size).toBe(4);
+    expect(readFileSync(join(finished.directory, 'manifest.json'), 'utf8')).not.toContain('"economicMetrics":');
+    for (const item of finished.manifest.candidates) {
+      expect(store.getRun(item.runId!)?.manifest.seed).toEqual(item.seed);
+      expect(item.result?.terminalReason).toEqual('horizon_reached');
+      expect(item.result?.economicMetricsStored).toBe(true);
+      expect(metrics.get(item.candidateId)).toMatchObject([
+        { step: 0, cumulativeProfit: 0, totalAssets: expect.any(Number), netIncome: null },
+        { step: 1, cumulativeProfit: expect.any(Number), totalAssets: expect.any(Number), netIncome: expect.any(Number), sharePrice: expect.any(Number), totalCapital: expect.any(Number) },
+      ]);
+      if (item.baseline) {
+        expect(item.result).toMatchObject({
+          modelTurns: 0, toolCalls: 1, tokenUsage: { inputTokens: 0, outputTokens: 0, estimatedUsd: 0 },
+          evaluationProvenance: { provider: { adapter: 'passive' } },
+        });
+        expect(store.listCommands(item.runId!)).toHaveLength(1);
+      } else {
+        expect(item.result?.tokenBudget).toMatchObject({ maxTotalTokens: 10_000, maxMonthlyTokens: 5_000 });
+      }
+    }
+    const { aggregateTrials } = await import('../src/studio/economics');
+    const aggregate = aggregateTrials(finished.definition, finished.manifest.candidates, metrics);
+    expect(aggregate).toMatchObject([
+      { modelCandidateId: 'first', totalRuns: 2, survivedRuns: 2, metrics: { marketCap: { n: 2 } }, pairedVsBaseline: { marketCap: { n: 2 } } },
+      { modelCandidateId: '__passive_baseline__', totalRuns: 2, survivedRuns: 2, metrics: { marketCap: { n: 2 } }, pairedVsBaseline: {} },
+    ]);
+    // Remove a trial entry; it must not remove the other replicate from history or statistics.
+    const deletedRunId = finished.manifest.candidates[0]!.runId!;
+    await studio.deleteCandidateRun(definition.id, finished.manifest.candidates[0]!.candidateId);
+    const afterDeletion = loadStoredEval(root, definition.id);
+    expect(store.getRun(deletedRunId)).toBeUndefined();
+    const remainingMetrics = readEconomicMetrics(root, definition.id);
+    expect(remainingMetrics.has(finished.manifest.candidates[0]!.candidateId)).toBe(false);
+    expect(remainingMetrics.size).toBe(3);
+    expect(aggregateTrials(afterDeletion.definition, afterDeletion.manifest.candidates, remainingMetrics)[0]).toMatchObject({
+      totalRuns: 1, metrics: { marketCap: { n: 1 } }, pairedVsBaseline: { marketCap: { n: 1 } },
+    });
+
+    // A passive baseline keeps advancing to the full horizon even if its model
+    // counterpart chooses to finish after only one simulated month.
+    const longer = saveNewEval(root, parseStudioDefinition({
+      ...definition, id: 'longer-passive', serverUrl, scenarioId: null, horizonMonths: 3,
+      includePassiveBaseline: true, candidates: definition.candidates.slice(0, 1),
+    }));
+    await studio.run(longer.definition.id);
+    const longResult = loadStoredEval(root, longer.definition.id);
+    const [early, passive] = longResult.manifest.candidates;
+    expect(early?.result).toMatchObject({ terminalReason: 'model_finished', simulationStep: 1 });
+    expect(passive?.result).toMatchObject({ terminalReason: 'horizon_reached', simulationStep: 3, modelTurns: 0, toolCalls: 3 });
+    expect(store.listCommands(passive!.runId!).map(command => command.request)).toEqual(
+      [0, 1, 2].map(expectedRevision => ({ commandId: expect.any(String), expectedRevision, type: 'advance_time', payload: { months: 1 } })),
+    );
+    const longMetrics = readEconomicMetrics(root, longer.definition.id);
+    expect(longMetrics.get(passive!.candidateId)?.map(point => point.step)).toEqual([0, 1, 2, 3]);
+    const passDirectory = join(passive!.outputDirectory!, 'client-run', passive!.runId!);
+    const transcript = readFileSync(join(passDirectory, 'transcript.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    expect(transcript[0]).toMatchObject({ type: 'client_run_started', adapter: 'passive', messages: [], toolDefinitions: [] });
+    expect(transcript.filter(event => event.type === 'model_response')).toHaveLength(0);
+    expect(transcript.filter(event => event.type === 'player_command_completed').map(event => event.requestBody.type)).toEqual(['advance_time', 'advance_time', 'advance_time']);
+    const exported = JSON.parse(readFileSync(join(passDirectory, 'player-export.json'), 'utf8'));
+    expect(exported.extract.run.series.months).toHaveLength(4);
+    expect(aggregateTrials(longResult.definition, longResult.manifest.candidates, longMetrics)).toMatchObject([
+      { earlyFinishes: 1, survivedRuns: 0, metrics: {}, pairedVsBaseline: {} },
+      { earlyFinishes: 0, survivedRuns: 1, metrics: { marketCap: { n: 1 } } },
+    ]);
+  } finally {
+    await server.close();
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 60_000);
+
+it('excludes early and failed runs from full-horizon and paired endpoint summaries', async () => {
+  const { aggregateTrials } = await import('../src/studio/economics');
+  const def = parseStudioDefinition({ ...definition, horizonMonths: 2, trialCount: 2, includePassiveBaseline: true, candidates: definition.candidates.slice(0, 1) });
+  const { makeTrials } = await import('../src/studio/trials');
+  const items = makeTrials(def);
+  const metrics = new Map<string, StudioEconomicPoint[]>();
+  for (const item of items) {
+    item.status = 'completed';
+    const early = !item.baseline && item.trialIndex === 1;
+    const end = early ? 1 : 2;
+    item.result = { terminalReason: early ? 'model_finished' : 'horizon_reached', simulationStep: end };
+    metrics.set(item.candidateId, [{ step: end, month: '2028-04', marketCap: item.baseline ? 100 : 130, netIncome: null,
+      totalAssets: null, sharePrice: null, cet1: null, lcr: null, nsfr: null, leverage: null, totalCapital: null,
+      customerDeposits: null, grossLoans: null, dividends: null, cumulativeProfit: null, cumulativeDividends: null, cet1Headroom: null }]);
+  }
+  expect(aggregateTrials(def, items, metrics)[0]).toMatchObject({
+    totalRuns: 2, completedRuns: 2, survivedRuns: 1, earlyFinishes: 1, metrics: { marketCap: { n: 1, mean: 130 } }, pairedVsBaseline: { marketCap: { n: 1, mean: 30 } },
+  });
+});
