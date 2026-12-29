@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ANTHROPIC_BASE_URL, anthropicEndpoint, anthropicRequestSettings, validateAnthropicSettings } from './anthropic-settings.js';
 import type { ChatMessage, ModelProvider, ProviderAdapterInfo, ProviderRequest, ProviderResponse, ToolCall } from './types.js';
 
 export class ProviderError extends Error {
@@ -59,7 +60,10 @@ const providerErrorDetail = (body: unknown, apiKey: string | undefined): string 
   return (code ? ` (${code})` : '') + (detail ? `: ${detail}` : '');
 };
 
-const requestModel = async (endpoint: string, apiKey: string | undefined, payload: unknown, timeoutMs: number) => {
+const requestModel = async (
+  endpoint: string, apiKey: string | undefined, payload: unknown, timeoutMs: number,
+  authHeaders?: Record<string, string>,
+) => {
   const signal = AbortSignal.timeout(timeoutMs);
   let response: Response | undefined;
   let body: unknown;
@@ -68,7 +72,7 @@ const requestModel = async (endpoint: string, apiKey: string | undefined, payloa
       method: 'POST', redirect: 'error', signal,
       headers: {
         accept: 'application/json', 'content-type': 'application/json',
-        ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+        ...(authHeaders ?? (apiKey ? { authorization: `Bearer ${apiKey}` } : {})),
       },
       body: JSON.stringify(payload),
     });
@@ -301,6 +305,138 @@ export class OpenAIResponsesProvider implements ModelProvider {
   }
 }
 
+/** Rebuild native messages without changing assistant blocks. Signed thinking
+ * and redacted data must survive both tool round trips and process restarts. */
+const anthropicInput = (history: ChatMessage[]) => {
+  type Block = Record<string, unknown>;
+  const messages: Array<{ role: 'assistant' | 'user'; content: string | Block[] }> = [];
+  const system: string[] = [];
+  const pendingCalls = new Set<string>();
+  let results: Block[] = [];
+  const invalid = (detail: string) => new ProviderError(detail, undefined, false, 'invalid_response');
+  for (const message of history) {
+    if (message.role === 'tool') {
+      if (!message.tool_call_id || !pendingCalls.delete(message.tool_call_id)) {
+        throw invalid('Claude tool result has no matching tool call');
+      }
+      const content = message.content ?? '';
+      let failed = false;
+      try {
+        const result: unknown = JSON.parse(content);
+        failed = isRecord(result) && result.ok === false;
+      } catch { /* Some status messages are plain text. */ }
+      results.push({ type: 'tool_result', tool_use_id: message.tool_call_id, content, ...(failed ? { is_error: true } : {}) });
+      if (!pendingCalls.size) {
+        messages.push({ role: 'user', content: results });
+        results = [];
+      }
+      continue;
+    }
+    if (pendingCalls.size) throw invalid('Claude tool calls require all results in the following user message');
+    if (message.role === 'assistant') {
+      let content: Block[];
+      if (Array.isArray(message.anthropicContent)) {
+        content = message.anthropicContent;
+      } else {
+        content = message.content ? [{ type: 'text', text: message.content }] : [];
+        for (const call of message.tool_calls ?? []) {
+          let input: unknown;
+          try { input = JSON.parse(call.function.arguments); }
+          catch { throw invalid('Invalid saved Claude tool arguments'); }
+          if (!isRecord(input)) throw invalid('Claude tool arguments must be an object');
+          content.push({ type: 'tool_use', id: call.id, name: call.function.name, input });
+        }
+      }
+      for (const block of content) {
+        if (block.type !== 'tool_use') continue;
+        if (typeof block.id !== 'string' || !block.id.trim() || pendingCalls.has(block.id)) throw invalid('Invalid saved Claude tool call ID');
+        pendingCalls.add(block.id);
+      }
+      messages.push({ role: 'assistant', content });
+    } else if (message.role === 'system' && !messages.length) {
+      if (message.content?.trim()) system.push(message.content);
+    } else {
+      // Keep later harness notices in sequence. Changing the initial system
+      // instructions would invalidate thinking signatures on subsequent requests.
+      if (message.content?.trim()) messages.push({ role: 'user', content: message.content });
+    }
+  }
+  if (pendingCalls.size) throw invalid('Claude tool calls are missing results');
+  return { ...(system.length ? { system: system.join('\n\n') } : {}), messages };
+};
+
+export class AnthropicMessagesProvider implements ModelProvider {
+  readonly info: ProviderAdapterInfo;
+  private readonly endpoint: string;
+
+  constructor(baseUrl: string, private readonly apiKey: string | undefined, providerName?: string) {
+    this.endpoint = anthropicEndpoint(baseUrl);
+    this.info = {
+      name: providerName?.trim() || 'Anthropic', api: 'messages',
+      adapter: 'anthropic-messages', adapterVersion: '1.0.0',
+    };
+  }
+
+  async complete(request: ProviderRequest): Promise<ProviderResponse> {
+    if (!this.apiKey?.trim()) throw new ProviderError('Anthropic Messages requires an API key');
+    const { sampling, model } = request;
+    validateAnthropicSettings({ ...sampling, model });
+    const tools = request.tools.map(({ function: fn }) => ({
+      name: fn.name, description: fn.description, input_schema: fn.parameters,
+    }));
+    const payload = {
+      model, ...anthropicRequestSettings(model, sampling.reasoningEffort, sampling.maxOutputTokens),
+      ...anthropicInput(request.messages),
+      ...(tools.length ? { tools, tool_choice: { type: 'auto' } } : {}),
+    };
+    const started = performance.now();
+    const { raw, response } = await requestModel(this.endpoint, this.apiKey, payload, sampling.requestTimeoutMs, {
+      'x-api-key': this.apiKey, 'anthropic-version': '2023-06-01',
+    });
+    const invalid = (detail: string) => new ProviderError(detail, response.status, false, 'invalid_response');
+    if (raw.type !== 'message' || raw.role !== 'assistant' || !Array.isArray(raw.content)) {
+      throw invalid('Anthropic did not return an assistant message');
+    }
+    if (raw.stop_reason === 'max_tokens') {
+      return { ...cappedOutputResponse(raw, request, started), requestPayload: payload };
+    }
+    if (raw.stop_reason === 'refusal') throw invalid('Model declined the request');
+    if (raw.stop_reason !== 'tool_use' && raw.stop_reason !== 'end_turn' && raw.stop_reason !== 'stop_sequence') {
+      throw invalid('Anthropic returned an incomplete or unsupported turn');
+    }
+    const calls: ToolCall[] = [];
+    const text: string[] = [];
+    for (const block of raw.content) {
+      if (!isRecord(block)) throw invalid('Malformed Anthropic content block');
+      if (block.type === 'text' && typeof block.text === 'string') {
+        text.push(block.text);
+      } else if (block.type === 'tool_use') {
+        if (typeof block.id !== 'string' || typeof block.name !== 'string' || !isRecord(block.input)) {
+          throw invalid('Malformed Anthropic tool call');
+        }
+        calls.push({ type: 'function', id: block.id, function: { name: block.name, arguments: JSON.stringify(block.input) } });
+      } else if (block.type !== 'thinking' && block.type !== 'redacted_thinking') {
+        throw invalid('Unsupported Anthropic content block');
+      }
+    }
+    if ((raw.stop_reason === 'tool_use') !== Boolean(calls.length)) throw invalid('Anthropic stop reason does not match tool calls');
+    const content = text.join('\n');
+    validateTurn(calls, content, null, response.status);
+    const usage = isRecord(raw.usage) ? raw.usage : null;
+    return {
+      id: typeof raw.id === 'string' ? raw.id : randomUUID(),
+      requestedModel: model, returnedModel: typeof raw.model === 'string' ? raw.model : null,
+      message: {
+        role: 'assistant', content: content || null, anthropicContent: raw.content,
+        ...(calls.length ? { tool_calls: calls } : {}),
+      },
+      finishReason: raw.stop_reason, usage, systemFingerprint: null,
+      serviceTier: typeof usage?.service_tier === 'string' ? usage.service_tier : null,
+      rawResponse: raw, requestPayload: payload, latencyMs: Math.max(0, performance.now() - started),
+    };
+  }
+}
+
 export class DeterministicMockProvider implements ModelProvider {
   readonly info: ProviderAdapterInfo = {
     name: 'BankSim deterministic mock',
@@ -354,8 +490,9 @@ export class DeterministicMockProvider implements ModelProvider {
   }
 }
 
-export const createProvider = (args: { adapter: 'openai-compatible' | 'openai-responses' | 'mock'; baseUrl?: string; apiKey?: string; providerName?: string }): ModelProvider => {
+export const createProvider = (args: { adapter: 'openai-compatible' | 'openai-responses' | 'anthropic-messages' | 'mock'; baseUrl?: string; apiKey?: string; providerName?: string }): ModelProvider => {
   if (args.adapter === 'mock') return new DeterministicMockProvider();
+  if (args.adapter === 'anthropic-messages') return new AnthropicMessagesProvider(args.baseUrl ?? ANTHROPIC_BASE_URL, args.apiKey, args.providerName);
   const baseUrl = args.baseUrl ?? (() => { throw new Error('OpenAI provider requires baseUrl'); })();
   return args.adapter === 'openai-responses'
     ? new OpenAIResponsesProvider(baseUrl, args.apiKey, args.providerName)

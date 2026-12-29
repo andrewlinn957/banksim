@@ -1,8 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { anthropicTokenCounts } from '../token-budget.js';
 
 export const OPENAI_PRICING_SOURCE = 'https://developers.openai.com/api/docs/pricing';
 export const OPENAI_PRICING_AS_OF = '2026-11-29';
+export const ANTHROPIC_PRICING_SOURCE = 'https://platform.claude.com/docs/en/about-claude/pricing';
+export const ANTHROPIC_PRICING_AS_OF = '2026-12-29';
 
 interface ModelRate { input: number; cachedInput: number; output: number }
 
@@ -57,6 +60,41 @@ const modelRate = (model: string): ModelRate | undefined => {
   return Object.hasOwn(RATES, base) ? RATES[base] : undefined;
 };
 
+// Direct Claude Messages requests at standard global rates, USD per million tokens.
+// Each model here charges five times its base input rate for output.
+const anthropicRate = (model: string, totalInput: number): ModelRate | undefined => {
+  const rate = (input: number, cachedInput: number): ModelRate => ({ input, cachedInput, output: input * 5 });
+  switch (model.toLowerCase().replace(/-\d{8}$/, '')) {
+    case 'claude-fable-5-2': case 'claude-mythos-5-2': return rate(8, 0.20);
+    case 'claude-fable-5-1': case 'claude-mythos-5-1': return rate(10, 0.25);
+    case 'claude-fable-5': case 'claude-mythos-5': return rate(10, 1);
+    case 'claude-opus-5-6': case 'claude-opus-5-5': return rate(4, 0.20);
+    case 'claude-opus-5': case 'claude-opus-4-8': case 'claude-opus-4-7':
+    case 'claude-opus-4-6': case 'claude-opus-4-5': return rate(5, 0.50);
+    case 'claude-opus-4-1': case 'claude-opus-4': return rate(15, 1.50);
+    case 'claude-sonnet-5-6': case 'claude-sonnet-5-5': return rate(2, 0.10);
+    case 'claude-sonnet-5': return rate(2, 0.20);
+    case 'claude-sonnet-4-6': case 'claude-sonnet-4-5': case 'claude-sonnet-4': return rate(3, 0.30);
+    case 'claude-haiku-5-5': return totalInput > 100_000 ? rate(0.50, 0.05) : rate(0.10, 0.01);
+    case 'claude-haiku-4-5': return rate(1, 0.10);
+    default: return undefined;
+  }
+};
+
+const anthropicCost = (raw: Record<string, unknown>, model: string, counts: NonNullable<ReturnType<typeof anthropicTokenCounts>>): number | null => {
+  const rate = anthropicRate(model, counts.totalInput);
+  if (!rate || raw.speed === 'fast' || raw.inference_geo === 'us') return null;
+  const writes = record(raw.cache_creation);
+  // Legacy responses predating the 1h TTL only reported the default 5m write count.
+  const short = raw.cache_creation == null ? counts.written : writes.ephemeral_5m_input_tokens ?? 0;
+  const long = writes.ephemeral_1h_input_tokens ?? 0;
+  if (typeof short !== 'number' || !Number.isSafeInteger(short) || short < 0 ||
+      typeof long !== 'number' || !Number.isSafeInteger(long) || long < 0 ||
+      short + long !== counts.written) return null;
+  return ((counts.input + 1.25 * short + 2 * long) * rate.input +
+    counts.cached * rate.cachedInput + counts.output * rate.output) / 1_000_000;
+};
+
 const usageFor = (value: unknown): { input: number; cached: number; output: number; reasoning: number } => {
   const usage = record(value);
   const input = number(usage.input_tokens ?? usage.prompt_tokens);
@@ -73,20 +111,39 @@ export const estimateUsageCost = (records: Array<Record<string, unknown>>, defau
   let reasoningTokens = 0;
   let estimatedUsd = 0;
   let priced = true;
+  let nativeAnthropic = false;
   for (const entry of records) {
+    const model = String(entry.returnedModel || entry.requestedModel || defaultModel);
+    const raw = record(entry.usage);
+    if (record(entry.provider).adapter === 'anthropic-messages') {
+      nativeAnthropic = true;
+      const counts = anthropicTokenCounts(raw);
+      if (!counts) { priced = false; continue; }
+      inputTokens += counts.totalInput;
+      cachedInputTokens += counts.cached;
+      outputTokens += counts.output;
+      reasoningTokens += number(record(raw.output_tokens_details).thinking_tokens);
+      const price = anthropicCost(raw, model, counts);
+      if (price === null) priced = false;
+      else estimatedUsd += price;
+      continue;
+    }
     const usage = usageFor(entry.usage);
     inputTokens += usage.input;
     cachedInputTokens += usage.cached;
     outputTokens += usage.output;
     reasoningTokens += usage.reasoning;
-    const model = String(entry.returnedModel || entry.requestedModel || defaultModel);
     const rate = modelRate(model);
-    const raw = record(entry.usage);
     if (!rate || !Number.isSafeInteger(raw.input_tokens ?? raw.prompt_tokens) ||
         !Number.isSafeInteger(raw.output_tokens ?? raw.completion_tokens)) priced = false;
     else estimatedUsd += ((usage.input - usage.cached) * rate.input + usage.cached * rate.cachedInput + usage.output * rate.output) / 1_000_000;
   }
-  return { inputTokens, cachedInputTokens, outputTokens, reasoningTokens, estimatedUsd: priced && records.length ? estimatedUsd : null, pricingSource: OPENAI_PRICING_SOURCE, pricingAsOf: OPENAI_PRICING_AS_OF };
+  return {
+    inputTokens, cachedInputTokens, outputTokens, reasoningTokens,
+    estimatedUsd: priced && records.length ? estimatedUsd : null,
+    pricingSource: nativeAnthropic ? ANTHROPIC_PRICING_SOURCE : OPENAI_PRICING_SOURCE,
+    pricingAsOf: nativeAnthropic ? ANTHROPIC_PRICING_AS_OF : OPENAI_PRICING_AS_OF,
+  };
 };
 
 export const usageForStoredRun = (outputDirectory: string | undefined, runId: string | undefined, defaultModel: string): UsageTotals | null => {

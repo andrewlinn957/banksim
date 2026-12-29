@@ -3,14 +3,32 @@ import type { ChatMessage, EvaluationProvenance, RunLimits } from './types.js';
 const isTokenCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
+/** Anthropic input counters are disjoint. Thinking is already included in output_tokens. */
+export const anthropicTokenCounts = (usage: Record<string, unknown>) => {
+  const input = usage.input_tokens;
+  const output = usage.output_tokens;
+  const written = usage.cache_creation_input_tokens ?? 0;
+  const cached = usage.cache_read_input_tokens ?? 0;
+  if (!isTokenCount(input) || !isTokenCount(output) || !isTokenCount(written) || !isTokenCount(cached)) return null;
+  const totalInput = input + written + cached;
+  if (!Number.isSafeInteger(totalInput + output)) return null;
+  return { input, output, written, cached, totalInput };
+};
+
 /**
  * OpenAI-family APIs include cached input and reasoning output in their parent
  * counts. Do not add the detail counters a second time. Prefer the larger of
  * total_tokens and input + output if a compatible provider reports both.
  */
-export const reportedTotalTokens = (value: unknown): number | null => {
+export const reportedTotalTokens = (value: unknown, adapter?: string): number | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const usage = value as Record<string, unknown>;
+  // Some callers only have the raw response. Explicit adapter provenance wins.
+  if (adapter === 'anthropic-messages' || (adapter === undefined &&
+      ('cache_creation_input_tokens' in usage || 'cache_read_input_tokens' in usage))) {
+    const counts = anthropicTokenCounts(usage);
+    return counts ? counts.totalInput + counts.output : null;
+  }
   const input = usage.input_tokens ?? usage.prompt_tokens;
   const output = usage.output_tokens ?? usage.completion_tokens;
   const total = usage.total_tokens;
@@ -53,7 +71,8 @@ export const tokenBudgetSnapshot = (
   let usedMonthlyTokens = 0;
   let unknownUsageRecords = 0;
   for (const entry of usageRecords) {
-    const count = reportedTotalTokens(entry.usage);
+    const adapter = (entry.provider as { adapter?: unknown } | undefined)?.adapter;
+    const count = reportedTotalTokens(entry.usage, typeof adapter === 'string' ? adapter : undefined);
     const validStep = isTokenCount(entry.simulationStep);
     if (count === null || (maxMonthlyTokens !== null && !validStep)) {
       unknownUsageRecords += 1;
@@ -83,8 +102,8 @@ export const providerOutputTokenLimit = (remainingTokens: number | null): number
   remainingTokens !== null && remainingTokens > 0 && remainingTokens <= 8192 ? remainingTokens : undefined;
 
 /**
- * A notice refreshed before each model call. No new model invocation is needed
- * and stale budget values are not persisted in the conversational history.
+ * A notice refreshed before each model call. The runner preserves earlier
+ * notices for providers that require an append-only history.
  */
 export const tokenBudgetMessage = (snapshot: TokenBudgetSnapshot): ChatMessage | null => {
   if (!snapshot.enforced) return null;

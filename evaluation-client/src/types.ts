@@ -69,6 +69,7 @@ export interface ProviderResponse {
   systemFingerprint: string | null;
   serviceTier: string | null;
   rawResponse: JsonObject;
+  requestPayload?: JsonObject;
   latencyMs: number;
 }
 
@@ -88,7 +89,7 @@ export interface RunLimits {
 }
 
 export interface ProviderConfig {
-  adapter: 'openai-compatible' | 'openai-responses' | 'mock';
+  adapter: 'openai-compatible' | 'openai-responses' | 'anthropic-messages' | 'mock';
   providerName?: string;
   baseUrl?: string;
   apiKeyEnv?: string;

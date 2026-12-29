@@ -64,6 +64,7 @@ export interface ClientRunState {
   prompt: { text: string; bytesBase64: string; sha256: string };
   systemInstructionVersion: string;
   messages: ChatMessage[];
+  pinnedTools?: FunctionToolDefinition[];
   modelTurns: number;
   toolCalls: number;
   noProgressTurns: number;
@@ -204,6 +205,7 @@ export const savePlayerResponse = (files: RunFiles, state: ClientRunState, respo
     serviceTier: response.serviceTier,
     latencyMs: response.latencyMs,
     message: response.message,
+    ...(response.requestPayload ? { requestPayload: response.requestPayload } : {}),
     rawResponse: response.rawResponse,
   });
 };

@@ -1,3 +1,4 @@
+import { ANTHROPIC_BASE_URL, validateAnthropicSettings } from '../anthropic-settings.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { StudioCandidate, StudioDefinition } from './types.js';
 import { DEFAULT_OPENING_BRIEFING_TEMPLATE, PLAYER_PROTOCOL_INSTRUCTIONS } from '../protocol.js';
@@ -19,7 +20,7 @@ const url = (value: unknown, field: string, requireHttps: boolean): string => {
 const candidate = (raw: unknown, index: number): StudioCandidate => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`Candidate ${index + 1} must be an object`);
   const item = raw as Record<string, unknown>;
-  if (item.adapter !== 'openai-compatible' && item.adapter !== 'openai-responses' && item.adapter !== 'mock') throw new Error(`Candidate ${index + 1} adapter must be openai-compatible, openai-responses or mock`);
+  if (item.adapter !== 'openai-compatible' && item.adapter !== 'openai-responses' && item.adapter !== 'anthropic-messages' && item.adapter !== 'mock') throw new Error(`Candidate ${index + 1} adapter must be openai-compatible, openai-responses, anthropic-messages or mock`);
   const output: StudioCandidate = {
     id: typeof item.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(item.id) ? item.id : randomUUID(),
     label: text(item.label, `Candidate ${index + 1} label`, 120),
@@ -27,9 +28,10 @@ const candidate = (raw: unknown, index: number): StudioCandidate => {
     model: text(item.model, `Candidate ${index + 1} model`, 256),
   };
   if (item.providerName !== undefined) output.providerName = text(item.providerName, `Candidate ${index + 1} providerName`, 120);
-  if (item.adapter === 'openai-compatible' || item.adapter === 'openai-responses') {
-    output.baseUrl = url(item.baseUrl, `Candidate ${index + 1} baseUrl`, true);
-    const apiKeyEnv = text(item.apiKeyEnv, `Candidate ${index + 1} apiKeyEnv`, 128);
+  if (item.adapter !== 'mock') {
+    const native = item.adapter === 'anthropic-messages';
+    output.baseUrl = url(native && item.baseUrl === undefined ? ANTHROPIC_BASE_URL : item.baseUrl, `Candidate ${index + 1} baseUrl`, true);
+    const apiKeyEnv = text(native && item.apiKeyEnv === undefined ? 'ANTHROPIC_API_KEY' : item.apiKeyEnv, `Candidate ${index + 1} apiKeyEnv`, 128);
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv)) throw new Error(`Candidate ${index + 1} apiKeyEnv must be an environment-variable name`);
     output.apiKeyEnv = apiKeyEnv;
   }
@@ -49,6 +51,12 @@ const candidate = (raw: unknown, index: number): StudioCandidate => {
     const values = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
     if (typeof item.reasoningEffort !== 'string' || !values.includes(item.reasoningEffort as typeof values[number])) throw new Error(`Candidate ${index + 1} reasoningEffort is invalid`);
     output.reasoningEffort = item.reasoningEffort as typeof values[number];
+  }
+  if (output.adapter === 'anthropic-messages') {
+    validateAnthropicSettings(output);
+    output.baseUrl = ANTHROPIC_BASE_URL;
+  } else if (output.baseUrl && new URL(output.baseUrl).origin === 'https://api.anthropic.com' && output.reasoningEffort) {
+    throw new Error('Choose Anthropic Messages to set Claude reasoning effort');
   }
   return output;
 };

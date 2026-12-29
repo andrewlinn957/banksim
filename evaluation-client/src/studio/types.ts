@@ -4,7 +4,7 @@ import type { TokenBudgetSnapshot } from '../token-budget.js';
 export interface StudioCandidate {
   id: string;
   label: string;
-  adapter: 'openai-compatible' | 'openai-responses' | 'mock';
+  adapter: 'openai-compatible' | 'openai-responses' | 'anthropic-messages' | 'mock';
   providerName?: string;
   model: string;
   baseUrl?: string;

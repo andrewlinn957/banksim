@@ -1,3 +1,4 @@
+import { anthropicCapabilities, anthropicRequestSettings } from '../anthropic-settings.js';
 import { buildPlayerTools } from '../tools.js';
 import { tokenBudgetMessage, providerOutputTokenLimit } from '../token-budget.js';
 import { DEFAULT_OPENING_BRIEFING_TEMPLATE, PLAYER_PROTOCOL_INSTRUCTIONS } from '../protocol.js';
@@ -44,7 +45,7 @@ export const studioHtml = (sessionToken: string, basePath = '', localServerUrl =
 <label class="check-field"><input type="checkbox" id="passive-baseline" checked> Include do-nothing baseline</label><p class="muted check-help">Advances every trial to the horizon with unchanged policies and no model calls.</p>
 <details class="disclosure"><summary>Start conditions &amp; run limits</summary><label>Start date<input id="startDate" type="date"></label><div class="row"><label>Maximum model turns<input id="turns" type="number" min="1" value="1000"></label><label>Maximum tool calls<input id="calls" type="number" min="1" value="5000"></label></div><label>Maximum consecutive turns without advancing<input id="no-progress" type="number" min="1" max="1000" value="12"></label><div class="row"><label>Total token budget (optional)<input id="token-total" type="number" min="1" max="1000000000000" step="1" placeholder="Unlimited"></label><label>Monthly token budget (optional)<input id="token-monthly" type="number" min="1" max="1000000000000" step="1" placeholder="Unlimited"></label></div><p class="muted helper">Per model run. Counts provider-reported input and output tokens. A single request may exceed the remaining allowance.</p></details></section>
 <section class="panel"><h2>Models</h2><div id="candidates"></div><button class="button secondary compact" id="add-candidate">+ Add model</button> <button class="button secondary compact" id="add-claude">+ Add Claude</button><p class="muted trial-bar" id="trial-estimate" aria-live="polite"></p></section></div></div><div class="run-bar"><span class="muted" id="run-estimate">Same task and starting conditions for every model.</span><div class="toolbar"><button class="button secondary" id="view-prompt">View prompt</button><button class="button" id="run">Save and run Eval</button></div></div></section>
-<section id="history-panel" role="tabpanel" aria-labelledby="tab-history" hidden><div class="history-heading"><div><h2>Historical runs</h2><p class="muted">Inspect model runs, transcripts and results.</p></div><div class="history-controls"><label>Search runs<input id="history-search" type="search" placeholder="Eval or model…"></label><label>Status<select id="history-status"><option value="">All statuses</option><option value="running">Running</option><option value="completed">Completed</option><option value="failed">Failed</option><option value="provisioning">Provisioning</option><option value="pending">Pending</option></select></label></div></div><div class="table-scroll"><table><thead><tr><th scope="col">Eval / model</th><th scope="col">Status</th><th scope="col" class="numeric">Months</th><th scope="col" class="numeric">Est. cost</th><th scope="col">Updated</th></tr></thead><tbody id="history"></tbody></table></div><p class="muted history-note">USD estimates from recorded usage; not a billing statement. <a href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noreferrer">Pricing reference</a> · 29 Nov 2026.</p><details class="disclosure"><summary>Saved Eval definitions</summary><div id="saved" class="saved"></div></details><section id="run-inspector" class="panel" hidden><div class="inspector-heading"><h2>Run details</h2><button class="button secondary compact" id="close-inspector" aria-label="Close run details">Close</button></div><div id="details" class="results"></div></section></section>
+<section id="history-panel" role="tabpanel" aria-labelledby="tab-history" hidden><div class="history-heading"><div><h2>Historical runs</h2><p class="muted">Inspect model runs, transcripts and results.</p></div><div class="history-controls"><label>Search runs<input id="history-search" type="search" placeholder="Eval or model…"></label><label>Status<select id="history-status"><option value="">All statuses</option><option value="running">Running</option><option value="completed">Completed</option><option value="failed">Failed</option><option value="provisioning">Provisioning</option><option value="pending">Pending</option></select></label></div></div><div class="table-scroll"><table><thead><tr><th scope="col">Eval / model</th><th scope="col">Status</th><th scope="col" class="numeric">Months</th><th scope="col" class="numeric">Est. cost</th><th scope="col">Updated</th></tr></thead><tbody id="history"></tbody></table></div><p class="muted history-note">USD estimates from recorded usage; not a billing statement. <a href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noreferrer">OpenAI pricing</a> · 29 Nov 2026. <a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noreferrer">Anthropic pricing</a> · 29 Dec 2026.</p><details class="disclosure"><summary>Saved Eval definitions</summary><div id="saved" class="saved"></div></details><section id="run-inspector" class="panel" hidden><div class="inspector-heading"><h2>Run details</h2><button class="button secondary compact" id="close-inspector" aria-label="Close run details">Close</button></div><div id="details" class="results"></div></section></section>
 <p id="notice" class="status-line" role="status" aria-live="polite"></p></main><dialog id="prompt-dialog" aria-labelledby="dialog-title"><div class="dialog-heading"><h2 id="dialog-title">Prompt preview</h2><button class="button secondary compact" id="close-dialog" aria-label="Close request preview">Close</button></div><p id="dialog-note" class="muted"></p><label>Candidate<select id="payload-candidate"></select></label><div class="message-preview" id="message-preview">
 <h3>1. System instruction <span class="message-role">System message</span></h3><pre id="preview-system"></pre>
 <h3>2. Opening briefing <span class="message-role">User message</span></h3><pre id="preview-briefing"></pre>
@@ -59,6 +60,8 @@ const enabledTools=()=>toolSets[($('enable-notes').checked?1:0)+($('enable-rules
 function refreshToolNames(){$('available-tool-names').textContent=enabledTools().map(t=>t.function.name).join(', ')}
 function updateTrialEstimate(){const count=Number($('trial-count').value),models=$('candidates').children.length;const safe=Number.isInteger(count)&&count>=1&&count<=20?count:0;const modelRuns=models*safe,baselineRuns=$('passive-baseline').checked?safe:0;const msg=modelRuns+' model run'+(modelRuns===1?'':'s')+(baselineRuns?' + '+baselineRuns+' passive run'+(baselineRuns===1?'':'s'):'');$('trial-estimate').textContent=msg+'. Each model run uses its own token and call budgets.';$('run-estimate').textContent=msg}
 
+const anthropicCapabilities=${anthropicCapabilities.toString()};
+const anthropicRequestSettings=${anthropicRequestSettings.toString()};
 const makeBudgetMessage=${tokenBudgetMessage.toString()};
 const outputTokenLimit=${providerOutputTokenLimit.toString()};
 function previewBudget(){const maxTotalTokens=$('token-total').value?Number($('token-total').value):null,maxMonthlyTokens=$('token-monthly').value?Number($('token-monthly').value):null;return {enforced:maxTotalTokens!==null||maxMonthlyTokens!==null,maxTotalTokens,maxMonthlyTokens,remainingTotalTokens:maxTotalTokens,remainingMonthlyTokens:maxMonthlyTokens,remainingTokens:maxTotalTokens===null?maxMonthlyTokens:maxMonthlyTokens===null?maxTotalTokens:Math.min(maxTotalTokens,maxMonthlyTokens)}}
@@ -68,25 +71,150 @@ const tools=enabledTools().flatMap(({function:fn})=>{
   const override=overrides[fn.name]||{};
   return override.enabled===false ? [] : [{type:'function', ...fn, description:override.description??fn.description, parameters:override.parameters??fn.parameters}];
 });
-const messages=[{role:'system',content:$('system-instruction').value},{role:'user',content:briefing},{role:'user',content:task||'[task instruction and objectives appear here]'}];['preview-system','preview-briefing','preview-task'].forEach((id,i)=>{$(id).textContent=messages[i].content});const budget=previewBudget(),budgetMessage=makeBudgetMessage(budget);$('preview-budget-section').hidden=!budgetMessage;$('preview-budget').textContent=budgetMessage?.content||'';if(budgetMessage)messages.push(budgetMessage);const isResponses=candidate.adapter==='openai-responses';const outputLimit=outputTokenLimit(budget.remainingTokens);const tooSmall=isResponses&&budget.remainingTokens!==null&&budget.remainingTokens<16;const payload=candidate.adapter==='mock'?{adapter:'mock',messages,tools:tools.map(({type,...fn})=>({type,function:fn}))}:{model:candidate.model||'[select a model]',...(isResponses?{input:messages,tools:tools.map(t=>({...t,strict:false})),tool_choice:'auto',parallel_tool_calls:false,store:false,include:['reasoning.encrypted_content'],...(candidate.reasoningEffort?{reasoning:{effort:candidate.reasoningEffort}}:{})}:{messages,tools:tools.map(t=>({type:'function',function:{name:t.name,description:t.description,parameters:t.parameters}})),tool_choice:'auto',...(candidate.reasoningEffort?{reasoning_effort:candidate.reasoningEffort}:{})}),...(candidate.temperature!==undefined&&candidate.temperature!==''?{temperature:Number(candidate.temperature)}:{}),...(outputLimit!==undefined?{[isResponses?'max_output_tokens':'max_completion_tokens']:outputLimit}:{})};$('prompt-preview').textContent=JSON.stringify(tooSmall?{requestSkipped:true,reason:'The effective token allowance is below the Responses API minimum of 16 tokens. The harness will stop or advance passively according to the budget.',template:payload}:payload,null,2);$('tool-preview').textContent=JSON.stringify(overrides,null,2)}function showPrompt(){try{previewCandidates=candidateData();if(!previewCandidates.length)throw Error('Add a model before previewing the prompt.');const select=$('payload-candidate');select.replaceChildren(...previewCandidates.map((candidate,index)=>{const option=document.createElement('option');option.value=String(index);option.textContent=candidate.label||candidate.model||('Candidate '+(index+1));return option}));$('dialog-note').textContent='These are the initial messages in the order the selected model receives them. BankSim fills any briefing placeholder at run time and refreshes the token allowance before each request when a budget is set. Expand the full request payload to inspect the adapter-specific format, tools and sampling settings.';renderPromptPayload();$('prompt-dialog').showModal()}catch(error){notice(error.message)}}
+const messages=[
+  {role:'system',content:$('system-instruction').value},
+  {role:'user',content:briefing},
+  {role:'user',content:task||'[task instruction and objectives appear here]'}
+];
+['preview-system','preview-briefing','preview-task'].forEach((id,i)=>{$(id).textContent=messages[i].content});
+const isClaude=candidate.adapter==='anthropic-messages';
+const isResponses=candidate.adapter==='openai-responses';
+const budget=previewBudget(),budgetMessage=makeBudgetMessage(budget);
+$('preview-budget-section').hidden=!budgetMessage;
+$('preview-budget-section').querySelector('.message-role').textContent=isClaude?'Generated user message':'Generated system message';
+$('preview-budget').textContent=budgetMessage?.content||'';
+if(budgetMessage)messages.push(isClaude?{...budgetMessage,role:'user'}:budgetMessage);
+const outputLimit=outputTokenLimit(budget.remainingTokens);
+const tooSmall=isResponses&&budget.remainingTokens!==null&&budget.remainingTokens<16;
+const model=candidate.model||'[select a model]';
+const chatTools=tools.map(({type,...fn})=>({type,function:fn}));
+let payload;
+if(isClaude){
+  payload={
+    model, ...(messages[0].content.trim()?{system:messages[0].content}:{}), messages:messages.slice(1).filter(m=>m.content.trim()),
+    ...anthropicRequestSettings(model,candidate.reasoningEffort,outputLimit),
+    ...(tools.length?{
+      tools:tools.map(t=>({name:t.name,description:t.description,input_schema:t.parameters})),
+      tool_choice:{type:'auto'}
+    }:{})
+  };
+}else if(candidate.adapter==='mock'){
+  payload={adapter:'mock',messages,tools:chatTools};
+}else{
+  payload={
+    model,
+    ...(isResponses?{
+      input:messages,tools:tools.map(t=>({...t,strict:false})),tool_choice:'auto',parallel_tool_calls:false,store:false,
+      include:['reasoning.encrypted_content'],...(candidate.reasoningEffort?{reasoning:{effort:candidate.reasoningEffort}}:{})
+    }:{
+      messages,tools:chatTools,tool_choice:'auto',...(candidate.reasoningEffort?{reasoning_effort:candidate.reasoningEffort}:{})
+    }),
+    ...(candidate.temperature!==undefined&&candidate.temperature!==''?{temperature:Number(candidate.temperature)}:{}),
+    ...(outputLimit!==undefined?{[isResponses?'max_output_tokens':'max_completion_tokens']:outputLimit}:{})
+  };
+}
+$('prompt-preview').textContent=JSON.stringify(tooSmall?{requestSkipped:true,reason:'The effective token allowance is below the Responses API minimum of 16 tokens. The harness will stop or advance passively according to the budget.',template:payload}:payload,null,2);
+$('tool-preview').textContent=JSON.stringify(overrides,null,2);
+}
+function showPrompt(){try{previewCandidates=candidateData();if(!previewCandidates.length)throw Error('Add a model before previewing the prompt.');const select=$('payload-candidate');select.replaceChildren(...previewCandidates.map((candidate,index)=>{const option=document.createElement('option');option.value=String(index);option.textContent=candidate.label||candidate.model||('Candidate '+(index+1));return option}));$('dialog-note').textContent='These are the initial messages in the order the selected model receives them. BankSim fills any briefing placeholder at run time and refreshes the token allowance before each request when a budget is set. Expand the full request payload to inspect the adapter-specific format, tools and sampling settings.';renderPromptPayload();$('prompt-dialog').showModal()}catch(error){notice(error.message)}}
 function addObjective(value=''){const d=document.createElement('div');d.className='objective';d.innerHTML='<input aria-label="Objective" placeholder="A plain-language objective"><button class="button secondary icon" aria-label="Remove objective" title="Remove objective">×</button>';d.querySelector('input').value=value;d.querySelector('button').onclick=()=>d.remove();$('objectives').append(d)}
-function addCandidate(c={},claudePicker=false){
+const claudeDefaults={adapter:'anthropic-messages',providerName:'Anthropic',baseUrl:'https://api.anthropic.com/v1',apiKeyEnv:'ANTHROPIC_API_KEY'};
+const openaiDefaults={providerName:'',baseUrl:'https://api.openai.com/v1',apiKeyEnv:'OPENAI_API_KEY'};
+const anthropicOrigin=url=>{try{return new URL(url).origin==='https://api.anthropic.com'}catch{return false}};
+function addCandidate(c={}){
   const n=++candidateSequence;
-  c={label:'Model '+(n<=26?String.fromCharCode(64+n):n),baseUrl:'https://api.openai.com/v1',apiKeyEnv:'OPENAI_API_KEY',...c};
-  const d=document.createElement('div');d.className='candidate';d.innerHTML='<div class="candidate-heading"><h3>Candidate '+($('candidates').children.length+1)+'</h3><button class="button secondary compact remove" aria-label="Remove candidate">Remove</button></div><label>Model ID<input data-k="model" list="gpt-models-'+n+'" placeholder="Choose or enter a model ID"><datalist id="gpt-models-'+n+'"></datalist></label><div class="candidate-grid"><label>Display label<input data-k="label" placeholder="Model A"></label><label>Reasoning effort<select data-k="reasoningEffort"><option value="">Provider default</option><option>none</option><option>minimal</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select></label></div><details class="disclosure"><summary>Provider &amp; sampling settings</summary><label>Adapter<select data-k="adapter"><option value="openai-responses">OpenAI Responses API</option><option value="openai-compatible">OpenAI-compatible Chat Completions</option><option value="mock">Deterministic mock</option></select></label><label>Provider name for result provenance (optional)<input data-k="providerName" placeholder="Inferred from provider endpoint"></label><label>Provider endpoint<input data-k="baseUrl" placeholder="https://api.openai.com/v1"></label><label>API-key environment variable<input data-k="apiKeyEnv" placeholder="OPENAI_API_KEY"></label><p class="muted helper">Keys stay on the Studio server. Enter the variable name, not the secret.</p><label>Temperature (optional)<input data-k="temperature" type="number" min="0" max="2" step="0.1"></label><p class="muted helper">Luna tool calls use Responses API with reasoning enabled. Chat Completions requires reasoning effort none.</p><button class="button secondary compact load-models">Refresh model list</button><span class="muted model-status" role="status"></span></details>';const modelInput=d.querySelector('[data-k="model"]');let picker;
-  if(claudePicker){
-    const wrapper=document.createElement('label');
-    wrapper.textContent='Claude model';
-    picker=document.createElement('select');
-    picker.setAttribute('aria-label','Claude model');
-    picker.add(new Option('Loading Claude models…',''));
+  c={label:'Model '+(n<=26?String.fromCharCode(64+n):n),...openaiDefaults,...c};
+  const d=document.createElement('div');
+  d.className='candidate';
+  d.innerHTML='<div class="candidate-heading"><h3>Candidate '+($('candidates').children.length+1)+'</h3><button class="button secondary compact remove" aria-label="Remove candidate">Remove</button></div>'+
+    '<label class="claude-picker" hidden>Claude model<select aria-label="Claude model" disabled></select></label>'+
+    '<label>Model ID<input data-k="model" list="models-'+n+'" placeholder="Choose or enter a model ID"><datalist id="models-'+n+'"></datalist></label>'+
+    '<div class="candidate-grid"><label>Display label<input data-k="label" placeholder="Model A"></label>'+
+    '<label>Reasoning effort<select data-k="reasoningEffort" aria-describedby="effort-help-'+n+'"></select></label></div>'+
+    '<p class="muted helper effort-help" id="effort-help-'+n+'" hidden></p>'+
+    '<details class="disclosure"><summary>Provider &amp; sampling settings</summary>'+
+    '<label>Adapter<select data-k="adapter"><option value="openai-responses">OpenAI Responses API</option><option value="openai-compatible">OpenAI-compatible Chat Completions</option><option value="anthropic-messages">Anthropic Messages API</option><option value="mock">Deterministic mock</option></select></label>'+
+    '<label>Provider name for result provenance (optional)<input data-k="providerName" placeholder="Inferred from provider endpoint"></label>'+
+    '<label>Provider endpoint<input data-k="baseUrl" placeholder="https://api.openai.com/v1"></label>'+
+    '<label>API-key environment variable<input data-k="apiKeyEnv" placeholder="OPENAI_API_KEY"></label>'+
+    '<p class="muted helper">Keys stay on the Studio server. Enter the variable name, not the secret.</p>'+
+    '<label>Temperature (optional)<input data-k="temperature" type="number" min="0" max="2" step="0.1"></label>'+
+    '<p class="muted helper luna-help">Luna tool calls use Responses API with reasoning enabled. Chat Completions requires reasoning effort none.</p>'+
+    '<button class="button secondary compact load-models">Refresh model list</button><span class="muted model-status" role="status"></span></details>';
+  const field=k=>d.querySelector('[data-k="'+k+'"]');
+  const model=field('model'),adapter=field('adapter'),endpoint=field('baseUrl'),key=field('apiKeyEnv');
+  const effort=field('reasoningEffort'),help=d.querySelector('.effort-help'),picker=d.querySelector('.claude-picker select');
+  const refresh=d.querySelector('.load-models'),status=d.querySelector('.model-status'),list=d.querySelector('datalist');
+  const isNative=()=>adapter.value==='anthropic-messages';
+  const isClaude=()=>isNative()||anthropicOrigin(endpoint.value);
+  const updateControls=()=>{
+    const mock=adapter.value==='mock',claude=isClaude()&&!mock;
+    endpoint.readOnly=isNative();
+    endpoint.disabled=key.disabled=refresh.disabled=mock;
+    picker.closest('label').hidden=!isNative();
+    field('temperature').disabled=mock||claude;
+    field('temperature').closest('label').hidden=claude;
+    d.querySelector('.luna-help').hidden=claude||mock;
+    const choices=mock?[]:isNative()?anthropicCapabilities(model.value.trim()).efforts:
+      claude?[]:['none','minimal','low','medium','high','xhigh','max'];
+    const current=effort.value;
+    effort.replaceChildren(new Option('Provider default',''),...choices.map(value=>new Option(value,value)));
+    effort.value=choices.includes(current)?current:'';
+    effort.disabled=!choices.length;
+    help.hidden=!claude||choices.length>0;
+    help.textContent=!isNative()?'Use the Anthropic Messages API to select Claude reasoning effort.':
+      !model.value.trim()?'Select a Claude model to see its effort settings.':'Only the default effort is available for this model.';
+  };
+  let catalogueRequest=0;
+  refresh.onclick=async()=>{
+    const request=++catalogueRequest;
+    status.textContent='Loading…';
+    picker.replaceChildren(new Option('Loading Claude models…',''));
     picker.disabled=true;
-    picker.onchange=()=>{modelInput.value=picker.value;modelInput.dispatchEvent(new Event('input',{bubbles:true}))};
-    modelInput.closest('label').before(wrapper);
-    wrapper.append(picker);
-    modelInput.oninput=()=>{picker.value=modelInput.value};
-  }
-  for(const [k,v] of Object.entries(c)){const el=d.querySelector('[data-k="'+k+'"]');if(el)el.value=v}d.querySelector('[data-k="adapter"]').onchange=e=>{const mock=e.target.value==='mock';d.querySelector('[data-k="baseUrl"]').disabled=mock;d.querySelector('[data-k="apiKeyEnv"]').disabled=mock;d.querySelector('.load-models').disabled=mock;d.querySelector('[data-k="reasoningEffort"]').disabled=mock;d.querySelector('[data-k="temperature"]').disabled=mock};d.querySelector('[data-k="adapter"]').dispatchEvent(new Event('change'));d.querySelector('.load-models').onclick=async()=>{const status=d.querySelector('.model-status');status.textContent='Loading…';try{const result=await api('/api/models','POST',{baseUrl:d.querySelector('[data-k="baseUrl"]').value.trim()||'https://api.openai.com/v1',apiKeyEnv:d.querySelector('[data-k="apiKeyEnv"]').value.trim()||'OPENAI_API_KEY'});const list=d.querySelector('datalist');list.replaceChildren(...result.models.map(id=>{const option=document.createElement('option');option.value=id;return option}));if(picker){const current=modelInput.value;picker.replaceChildren(new Option(result.models.length?'Select a Claude model':'No Claude models returned',''),...result.models.map(id=>new Option(id,id)));picker.disabled=!result.models.length;picker.value=current}status.textContent=result.models.length?result.models.length+' models available':'No models returned'}catch(err){status.textContent=err.message;if(picker){picker.replaceChildren(new Option('Could not load Claude models',''));picker.disabled=true;d.querySelector('details').open=true}}};d.querySelector('.remove').onclick=()=>{d.remove();[...$('candidates').querySelectorAll('h3')].forEach((h,i)=>h.textContent='Candidate '+(i+1));updateTrialEstimate()};$('candidates').append(d);updateTrialEstimate();if(d.querySelector('[data-k="adapter"]').value!=='mock')d.querySelector('.load-models').click()}
+    try{
+      const defaults=isNative()?claudeDefaults:openaiDefaults;
+      const result=await api('/api/models','POST',{baseUrl:endpoint.value.trim()||defaults.baseUrl,apiKeyEnv:key.value.trim()||defaults.apiKeyEnv});
+      if(request!==catalogueRequest)return;
+      list.replaceChildren(...result.models.map(id=>new Option(id,id)));
+      if(isNative()){
+        picker.replaceChildren(new Option(result.models.length?'Select a Claude model':'No Claude models returned',''),...result.models.map(id=>new Option(id,id)));
+        picker.disabled=!result.models.length;
+        picker.value=model.value;
+      }
+      status.textContent=result.models.length?result.models.length+' models available':'No models returned';
+    }catch(err){
+      if(request!==catalogueRequest)return;
+      status.textContent=err.message;
+      if(isNative()){
+        picker.replaceChildren(new Option('Could not load Claude models',''));
+        d.querySelector('details').open=true;
+      }
+    }
+  };
+  picker.onchange=()=>{model.value=picker.value;updateControls()};
+  model.oninput=()=>{picker.value=model.value.trim();updateControls()};
+  const clearCatalogue=()=>{catalogueRequest++;list.replaceChildren();picker.replaceChildren();picker.disabled=true;status.textContent=''};
+  endpoint.oninput=()=>{clearCatalogue();updateControls()};
+  key.oninput=clearCatalogue;
+  adapter.onchange=()=>{
+    if(isNative()||(adapter.value==='openai-responses'&&anthropicOrigin(endpoint.value))){
+      const defaults=isNative()?claudeDefaults:openaiDefaults;
+      const changedProvider=anthropicOrigin(endpoint.value)!==isNative();
+      for(const [name,value] of Object.entries(defaults))field(name).value=value;
+      if(changedProvider){model.value='';effort.value='';field('temperature').value=''}
+      clearCatalogue();
+      updateControls();
+      refresh.click();
+    }else updateControls();
+  };
+  for(const [name,value] of Object.entries(c)){const el=field(name);if(el)el.value=value}
+  updateControls();
+  if(c.reasoningEffort&&!effort.disabled)effort.value=c.reasoningEffort;
+  d.querySelector('.remove').onclick=()=>{d.remove();[...$('candidates').querySelectorAll('h3')].forEach((h,i)=>h.textContent='Candidate '+(i+1));updateTrialEstimate()};
+  $('candidates').append(d);
+  updateTrialEstimate();
+  if(!refresh.disabled)refresh.click();
+}
 const candidateData=()=>[...$('candidates').children].map(d=>Object.fromEntries([...d.querySelectorAll('[data-k]:enabled')].map(e=>[e.dataset.k,e.value.trim()]).filter(([,v])=>v!==''))).map(c=>({...c,temperature:c.temperature!==undefined&&c.temperature!==''?Number(c.temperature):undefined}));
 async function refresh(){const e=await api('/api/evals');$('saved').innerHTML='';for(const x of e){const b=document.createElement('button');b.textContent=x.name+' · '+x.status;b.onclick=()=>openRun(x.id);$('saved').append(b)}if(!e.length)$('saved').innerHTML='<span class="muted">No saved Evals yet</span>';await refreshHistory()}
 async function refreshHistory(){historyRuns=await api('/api/history');renderHistory()}
@@ -187,7 +315,7 @@ async function show(id){
   }
   const d=await api('/api/evals/'+encodeURIComponent(id));
   if(selected!==id||request!==inspectionRequest)return;
-  $('run-inspector').hidden=false;const openMenus=[...$('details').querySelectorAll('details[open]')].map(el=>el.dataset.candidate||el.className);const m=d.manifest;const settings=d.definition;const activeCandidates=m.candidates.filter(c=>c.status!=='deleted');const candidateHtml=activeCandidates.map((c,index)=>{const candidate=candidateForRun(c,settings);const telemetry=c.telemetry||{};const running=c.status==='running'||c.status==='provisioning';const displayStatus=c.status==='pending'&&d.running?'queued':c.status;const step=Number(telemetry.simulationStep??c.result?.simulationStep)||0;const horizon=Math.max(1,Number(settings.horizonMonths)||1);const progress=Math.min(100,Math.round(step/horizon*100));const activity=telemetry.lastActivityAt?'<small>Last activity '+esc(elapsedLabel(telemetry.lastActivityAt))+' ago</small>':'';const liveMetrics=telemetry.modelTurns!==undefined?'<div class="telemetry-metrics"><span><strong>'+esc(telemetry.modelTurns)+'</strong> turns</span><span><strong>'+esc(telemetry.toolCalls)+'</strong> tool calls</span><span><strong>'+esc(step)+' / '+esc(horizon)+'</strong> months</span><span><strong>'+esc(telemetry.noProgressTurns)+' / '+esc(telemetry.maxNoProgressTurns)+'</strong> no-progress</span><span><strong>'+(typeof telemetry.estimatedUsd==='number'?'$'+Number(telemetry.estimatedUsd).toFixed(4):'—')+'</strong> est. cost</span></div>':'';const result=c.result?'<p class="result-end">End: '+esc(c.result.terminalReason)+' · month '+esc(c.result.simulationStep)+' · turns '+esc(c.result.modelTurns)+' · tool calls '+esc(c.result.toolCalls)+(c.result.scenarioScore===null?'':' · BankSim score '+esc(c.result.scenarioScore))+(c.result.usage&&typeof c.result.usage.estimatedUsd==='number'?' · estimated model cost $'+Number(c.result.usage.estimatedUsd).toFixed(4):'')+'</p>':'';return '<article class="result candidate-live" data-candidate="'+esc(c.candidateId)+'"><div class="candidate-live-heading"><div><strong>'+esc(trialLabel(c,settings))+'</strong><small>'+esc(candidate.model||'')+' · '+esc(candidate.adapter||'')+(c.seed!==undefined?' · seed '+esc(c.seed):'')+(candidate.reasoningEffort?' · reasoning '+esc(candidate.reasoningEffort):'')+'</small></div><span class="status" data-status="'+esc(displayStatus)+'">'+esc(displayStatus)+'</span></div>'+(running||c.status==='pending'?'<p class="candidate-phase">'+esc(telemetry.phase||(displayStatus==='queued'?'Waiting for its turn':'Waiting to start'))+(telemetry.phaseStartedAt?' · '+esc(elapsedLabel(telemetry.phaseStartedAt)):'')+'</p>':'')+'<div class="progress-track" role="progressbar" aria-label="'+esc((candidate.label||candidate.model||'Candidate')+' simulation progress')+'" aria-valuemin="0" aria-valuemax="'+horizon+'" aria-valuenow="'+step+'"><span style="width:'+progress+'%"></span></div><div class="progress-caption"><span>'+esc(step)+' of '+esc(horizon)+' months</span><span>'+progress+'%</span></div>'+liveMetrics+budgetStatus(telemetry.tokenBudget||c.result?.tokenBudget)+activity+(c.error?'<p class="error">'+esc(c.error)+'</p>':'')+result+(c.result?.warnings||[]).map(w=>'<p class="error">'+esc(w)+'</p>').join('')+(c.runId?'<p><a href="#" data-candidate="'+esc(c.candidateId)+'" data-artifact="transcript">Transcript</a> · <a href="#" data-candidate="'+esc(c.candidateId)+'" data-artifact="export">Player export</a> · <a href="#" data-candidate="'+esc(c.candidateId)+'" data-artifact="scenario">Scenario report</a></p>':'')+'<details class="disclosure" data-candidate="'+esc(c.candidateId)+'"><summary>Manage this run</summary><div class="toolbar">'+(c.runId?'<button class="button danger" data-delete-run="'+esc(c.candidateId)+'">Delete BankSim database run and local artifacts</button>':'')+' <button class="button secondary" data-remove-history="'+esc(c.candidateId)+'">Remove from Studio history only</button></div></details></article>'}).join('');const task='<details class="disclosure run-task"><summary>Task instruction and objectives</summary><pre>'+esc(settings.prompt)+'</pre><ol>'+(settings.objectives||[]).map(o=>'<li>'+esc(o)+'</li>').join('')+'</ol></details>';
+  $('run-inspector').hidden=false;const openMenus=[...$('details').querySelectorAll('details[open]')].map(el=>el.dataset.candidate||el.className);const m=d.manifest;const settings=d.definition;const activeCandidates=m.candidates.filter(c=>c.status!=='deleted');const candidateHtml=activeCandidates.map((c,index)=>{const candidate=candidateForRun(c,settings);const telemetry=c.telemetry||{};const running=c.status==='running'||c.status==='provisioning';const displayStatus=c.status==='pending'&&d.running?'queued':c.status;const step=Number(telemetry.simulationStep??c.result?.simulationStep)||0;const horizon=Math.max(1,Number(settings.horizonMonths)||1);const progress=Math.min(100,Math.round(step/horizon*100));const activity=telemetry.lastActivityAt?'<small>Last activity '+esc(elapsedLabel(telemetry.lastActivityAt))+' ago</small>':'';const liveMetrics=telemetry.modelTurns!==undefined?'<div class="telemetry-metrics"><span><strong>'+esc(telemetry.modelTurns)+'</strong> turns</span><span><strong>'+esc(telemetry.toolCalls)+'</strong> tool calls</span><span><strong>'+esc(step)+' / '+esc(horizon)+'</strong> months</span><span><strong>'+esc(telemetry.noProgressTurns)+' / '+esc(telemetry.maxNoProgressTurns)+'</strong> no-progress</span><span><strong>'+(typeof telemetry.estimatedUsd==='number'?'$'+Number(telemetry.estimatedUsd).toFixed(4):'—')+'</strong> est. cost</span></div>':'';const result=c.result?'<p class="result-end">End: '+esc(c.result.terminalReason)+' · month '+esc(c.result.simulationStep)+' · turns '+esc(c.result.modelTurns)+' · tool calls '+esc(c.result.toolCalls)+(c.result.scenarioScore===null?'':' · BankSim score '+esc(c.result.scenarioScore))+(c.result.usage&&typeof c.result.usage.estimatedUsd==='number'?' · estimated model cost $'+Number(c.result.usage.estimatedUsd).toFixed(4):'')+'</p>':'';return '<article class="result candidate-live" data-candidate="'+esc(c.candidateId)+'"><div class="candidate-live-heading"><div><strong>'+esc(trialLabel(c,settings))+'</strong><small>'+esc(candidate.model||'')+' · '+esc(candidate.adapter||'')+(c.seed!==undefined?' · seed '+esc(c.seed):'')+(candidate.reasoningEffort?' · reasoning '+esc(candidate.reasoningEffort)+(candidate.adapter==='openai-compatible'&&anthropicOrigin(candidate.baseUrl)?' (ignored by compatibility API)':''):'')+'</small></div><span class="status" data-status="'+esc(displayStatus)+'">'+esc(displayStatus)+'</span></div>'+(running||c.status==='pending'?'<p class="candidate-phase">'+esc(telemetry.phase||(displayStatus==='queued'?'Waiting for its turn':'Waiting to start'))+(telemetry.phaseStartedAt?' · '+esc(elapsedLabel(telemetry.phaseStartedAt)):'')+'</p>':'')+'<div class="progress-track" role="progressbar" aria-label="'+esc((candidate.label||candidate.model||'Candidate')+' simulation progress')+'" aria-valuemin="0" aria-valuemax="'+horizon+'" aria-valuenow="'+step+'"><span style="width:'+progress+'%"></span></div><div class="progress-caption"><span>'+esc(step)+' of '+esc(horizon)+' months</span><span>'+progress+'%</span></div>'+liveMetrics+budgetStatus(telemetry.tokenBudget||c.result?.tokenBudget)+activity+(c.error?'<p class="error">'+esc(c.error)+'</p>':'')+result+(c.result?.warnings||[]).map(w=>'<p class="error">'+esc(w)+'</p>').join('')+(c.runId?'<p><a href="#" data-candidate="'+esc(c.candidateId)+'" data-artifact="transcript">Transcript</a> · <a href="#" data-candidate="'+esc(c.candidateId)+'" data-artifact="export">Player export</a> · <a href="#" data-candidate="'+esc(c.candidateId)+'" data-artifact="scenario">Scenario report</a></p>':'')+'<details class="disclosure" data-candidate="'+esc(c.candidateId)+'"><summary>Manage this run</summary><div class="toolbar">'+(c.runId?'<button class="button danger" data-delete-run="'+esc(c.candidateId)+'">Delete BankSim database run and local artifacts</button>':'')+' <button class="button secondary" data-remove-history="'+esc(c.candidateId)+'">Remove from Studio history only</button></div></details></article>'}).join('');const task='<details class="disclosure run-task"><summary>Task instruction and objectives</summary><pre>'+esc(settings.prompt)+'</pre><ol>'+(settings.objectives||[]).map(o=>'<li>'+esc(o)+'</li>').join('')+'</ol></details>';
   const detailsHtml='<div class="run-summary"><div><strong>'+esc(settings.name)+'</strong> <span class="status" data-status="'+esc(m.status)+'">'+esc(m.status)+'</span></div><p>Scenario: '+esc(settings.scenarioId||'Sandbox opening')+' · start '+esc(settings.startDate)+' · first seed '+esc(settings.seed)+' · '+esc(settings.trialCount||1)+' trial(s) · horizon '+esc(settings.horizonMonths)+' months</p><p class="muted">Trials run sequentially. Each seed is shared by every model and the passive baseline when enabled.</p></div>'+task+renderProgressChart(activeCandidates,settings)+renderEconomicSection(activeCandidates,settings,d.aggregate)+'<div class="candidate-live-grid">'+candidateHtml+'</div>'+(d.running?'<button id="stop" class="button secondary">Stop after current safe step</button>':(m.status==='draft'?'<button id="start-draft" class="button">Start saved Eval</button>':activeCandidates.some(c=>c.status!=='completed')&&['partial','failed','running'].includes(m.status)?'<button id="resume" class="button">Resume unfinished candidates</button>':''))+'<details class="disclosure run-limits"><summary>Run limits</summary><p>'+esc(settings.maxModelTurns)+' turns / '+esc(settings.maxToolCalls)+' tool calls / '+esc(settings.maxNoProgressTurns)+' consecutive non-advancing turns'+(settings.maxTotalTokens?' · '+esc(settings.maxTotalTokens)+' total tokens':'')+(settings.maxMonthlyTokens?' · '+esc(settings.maxMonthlyTokens)+' tokens per month':'')+'</p></details>';if($('details').dataset.rendered===detailsHtml)return;$('details').dataset.rendered=detailsHtml;$('details').innerHTML=detailsHtml;const metricSelect=$('economic-metric');if(metricSelect)metricSelect.onchange=()=>{economicMetric=metricSelect.value;$('economic-chart-content').innerHTML=renderEconomicChart(activeCandidates,settings);$('economic-aggregate').innerHTML=renderAggregate(d.aggregate)};for(const menu of $('details').querySelectorAll('details'))menu.open=openMenus.includes(menu.dataset.candidate||menu.className);for(const button of $('details').querySelectorAll('[data-delete-run]'))button.onclick=async()=>{const candidateId=button.dataset.deleteRun;if(!confirm('Permanently delete this BankSim API run, its checkpoints and audit history, plus this candidate’s local artifacts? This cannot be undone.'))return;button.disabled=true;try{await api('/api/evals/'+encodeURIComponent(id)+'/candidates/'+encodeURIComponent(candidateId),'DELETE');notice('BankSim database run and local candidate artifacts deleted.');await refresh();if(selected===id)await show(id)}catch(e){notice(e.message);button.disabled=false}};for(const button of $('details').querySelectorAll('[data-remove-history]'))button.onclick=async()=>{const candidateId=button.dataset.removeHistory;if(!confirm('Remove this candidate and its artifacts from the Studio history? This does not delete a BankSim database run.'))return;button.disabled=true;try{await api('/api/evals/'+encodeURIComponent(id)+'/candidates/'+encodeURIComponent(candidateId)+'/archive','DELETE');notice('Removed the local Studio history and artifacts; the BankSim database was not changed.');await refresh();if(selected===id)await show(id)}catch(e){notice(e.message);button.disabled=false}};const start=$('start-draft');if(start)start.onclick=()=>runExisting(id,false);const r=$('resume');if(r)r.onclick=()=>runExisting(id,true);const s=$('stop');if(s)s.onclick=async()=>{try{await api('/api/evals/'+encodeURIComponent(id)+'/stop','POST',{});notice('Stop requested; the current safe operation will finish.')}catch(e){notice(e.message)}}}
 document.addEventListener('click',async e=>{const a=e.target.closest('a[data-artifact]');if(!a)return;e.preventDefault();try{const url=BASE+'/api/evals/'+encodeURIComponent(selected)+'/artifact/'+encodeURIComponent(a.dataset.candidate)+'?name='+encodeURIComponent(a.dataset.artifact);const r=await fetch(url,{headers:{'x-banksim-studio-token':TOKEN}});if(!r.ok)throw Error((await r.json()).error||'Artifact unavailable');const blob=await r.blob(),link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=a.dataset.candidate+'-'+a.dataset.artifact+(a.dataset.artifact==='transcript'?'.jsonl':'.json');link.click();URL.revokeObjectURL(link.href)}catch(err){notice(err.message)}});
 async function runExisting(id,resume){
@@ -202,7 +330,7 @@ async function runExisting(id,resume){
   catch(e){notice(e.message)}
   finally{if(button)button.disabled=false}
 }
-$('add-objective').onclick=()=>addObjective();$('add-candidate').onclick=()=>addCandidate();$('add-claude').onclick=()=>addCandidate({adapter:'openai-compatible',providerName:'Anthropic',baseUrl:'https://api.anthropic.com/v1',apiKeyEnv:'ANTHROPIC_API_KEY'},true);$('view-prompt').onclick=()=>showPrompt();$('payload-candidate').onchange=renderPromptPayload;$('close-dialog').onclick=()=>$('prompt-dialog').close();$('insert-tool-example').onclick=()=>$('tool-overrides').value=JSON.stringify({get_overview:{description:'Explain the bank overview before making decisions.'},get_player_export:{enabled:false}},null,2);$('run').onclick=async()=>{if($('run').disabled)return;$('run').disabled=true;try{
+$('add-objective').onclick=()=>addObjective();$('add-candidate').onclick=()=>addCandidate();$('add-claude').onclick=()=>addCandidate(claudeDefaults);$('view-prompt').onclick=()=>showPrompt();$('payload-candidate').onchange=renderPromptPayload;$('close-dialog').onclick=()=>$('prompt-dialog').close();$('insert-tool-example').onclick=()=>$('tool-overrides').value=JSON.stringify({get_overview:{description:'Explain the bank overview before making decisions.'},get_player_export:{enabled:false}},null,2);$('run').onclick=async()=>{if($('run').disabled)return;$('run').disabled=true;try{
   if(!$('serverUrl').value.trim())throw Error('Enter the BankSim API URL.');
   if(scenarioLoadingUrl)throw Error('Wait for BankSim to connect before starting the Eval.');
   if(!scenarioLoadedUrl)await scenarios();
