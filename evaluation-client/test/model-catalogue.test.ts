@@ -31,3 +31,15 @@ test('rejects repeated pagination cursors', async () => {
   const mock: typeof fetch = async () => Response.json({ data: [], has_more: true, last_id: 'repeat' });
   await expect(discoverProviderModels(new URL('https://api.anthropic.com/v1/models'), 'synthetic', mock)).rejects.toThrow('invalid model catalogue cursor');
 });
+
+test('restricts the Anthropic credential and aliases to its provider origin', async () => {
+  const { checkProviderKey } = await import('../src/studio/adminApi');
+  const { vi } = await import('vitest');
+  vi.stubEnv('ANTHROPIC_API_KEY', 'synthetic-anthropic-key');
+  vi.stubEnv('SYNTHETIC_ALIAS', 'synthetic-anthropic-key');
+  try {
+    expect(() => checkProviderKey('ANTHROPIC_API_KEY', 'BANKSIM_ADMIN_TOKEN', 'https://api.anthropic.com/v1')).not.toThrow();
+    expect(() => checkProviderKey('ANTHROPIC_API_KEY', 'BANKSIM_ADMIN_TOKEN', 'https://example.test/v1')).toThrow('can only be used');
+    expect(() => checkProviderKey('SYNTHETIC_ALIAS', 'BANKSIM_ADMIN_TOKEN', 'http://127.0.0.1:8000/v1')).toThrow('can only be used');
+  } finally { vi.unstubAllEnvs(); }
+});

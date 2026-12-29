@@ -83,7 +83,7 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
         const base = new URL(input.baseUrl);
         const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname.toLowerCase());
         if (!['https:', 'http:'].includes(base.protocol) || (base.protocol !== 'https:' && !loopback) || base.username || base.password || base.search || base.hash) return json(res, 400, { error: 'Provider URL must use HTTPS except for loopback and contain no credentials or query parameters' });
-        checkProviderKey(input.apiKeyEnv, adminTokenEnv);
+        checkProviderKey(input.apiKeyEnv, adminTokenEnv, base);
         const apiKey = process.env[input.apiKeyEnv];
         if (!apiKey) return json(res, 400, { error: `API-key environment variable ${input.apiKeyEnv} is not set on the Studio server` });
         const path = base.pathname.replace(/\/+$/, '').replace(/\/(?:responses|chat\/completions)$/, '');
@@ -99,7 +99,7 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
       if (req.method === 'POST' && url.pathname === '/api/evals') {
         const definition = parseStudioDefinition(await body(req));
         for (const candidate of definition.candidates) {
-          if (candidate.apiKeyEnv) checkProviderKey(candidate.apiKeyEnv, adminTokenEnv);
+          if (candidate.apiKeyEnv) checkProviderKey(candidate.apiKeyEnv, adminTokenEnv, candidate.baseUrl);
         }
         const stored = saveNewEval(root, definition);
         return json(res, 201, { id: stored.definition.id });
