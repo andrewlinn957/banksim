@@ -154,7 +154,7 @@ export class StudioOrchestrator {
       if (!adminToken) throw new Error(`Admin token environment variable ${this.adminTokenEnv} is not set`);
       for (const candidate of stored.definition.candidates) {
         if (!unfinished.some((item) => (item.modelCandidateId ?? item.candidateId) === candidate.id && !item.baseline)) continue;
-        if (candidate.apiKeyEnv) checkProviderKey(candidate.apiKeyEnv, this.adminTokenEnv);
+        if (candidate.apiKeyEnv) checkProviderKey(candidate.apiKeyEnv, this.adminTokenEnv, candidate.baseUrl);
         if (candidate.adapter !== 'mock' && !candidate.apiKeyEnv) throw new Error(`${candidate.label} needs an API-key environment-variable name`);
         if (candidate.adapter !== 'mock' && !process.env[candidate.apiKeyEnv!]) throw new Error(`API-key environment variable ${candidate.apiKeyEnv} for ${candidate.label} is not set`);
       }

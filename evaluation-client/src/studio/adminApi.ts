@@ -1,10 +1,16 @@
 import type { StudioRuntimeInfo, StudioScenario } from './types.js';
 
-export const checkProviderKey = (name: string, adminTokenEnv: string): void => {
+export const checkProviderKey = (name: string, adminTokenEnv: string, baseUrl?: string | URL): void => {
   const reserved = [adminTokenEnv, 'BANKSIM_ADMIN_TOKEN', 'BANKSIM_LOCAL_ADMIN_TOKEN'];
   const key = process.env[name];
   if (reserved.some((variable) => variable.toUpperCase() === name.toUpperCase() || (key && process.env[variable] === key))) {
     throw new Error('The BankSim admin token cannot be used as a model API key');
+  }
+  const anthropicKey = process.env.ANTHROPIC_API_KEY;
+  if (name.toUpperCase() === 'ANTHROPIC_API_KEY' || (anthropicKey && key === anthropicKey)) {
+    if (!baseUrl || new URL(baseUrl).origin !== 'https://api.anthropic.com') {
+      throw new Error('The Anthropic API key can only be used with https://api.anthropic.com');
+    }
   }
 };
 
