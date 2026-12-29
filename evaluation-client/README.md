@@ -6,6 +6,7 @@ This package runs a model against an owner-created BankSim run. It imports no si
 
 - Node.js `24.22.x` for building and running the client.
 - A reachable BankSim API URL, run ID and run-scoped player token supplied by the owner.
+- For Claude, set `ANTHROPIC_API_KEY` in the launching shell and select **+ Add Claude** in Studio.
 - For the OpenAI-compatible adapter, a model endpoint and explicit model ID. A deterministic mock provider is available for offline checks.
 
 The controlled runner gives the model only BankSim player tools. It does not give the model shell, filesystem, browser, arbitrary network, database or administrator tools. An unrestricted IDE coding agent remains a different evaluation mode.
@@ -86,7 +87,7 @@ Press `Ctrl+C` to ask the runner to stop at a safe boundary. A command whose HTT
 
 ## Model context policy
 
-`banksim-player-protocol-v5-static-tools` contains the required player-tool and protocol instructions, including the rule that definitions stay fixed while tool results carry live bank state. The runner retains the canonical transcript locally. New provider requests keep the opening messages, the latest 24 complete assistant turns and six full tool results. Older results in that window carry a re-fetch notice. `resume-gap-note-v1` marks an unmatched server revision and `provider-gap-v1` marks a missing provider response. No scratchpad or hidden reasoning is requested or claimed as captured.
+`banksim-player-protocol-v5-static-tools` contains the required player-tool and protocol instructions, including the rule that definitions stay fixed while tool results carry live bank state. The runner retains the canonical transcript locally. New OpenAI and mock requests keep the opening messages, the latest 24 complete assistant turns and six full tool results. Older results in that window carry a re-fetch notice. `resume-gap-note-v1` marks an unmatched server revision and `provider-gap-v1` marks a missing provider response. Native Claude requests replay the entire conversation, including any signed thinking blocks returned by Anthropic. Long runs can exhaust the model context window.
 
 ## VS Code
 
@@ -95,6 +96,8 @@ The examples include tasks and launch settings using the same CLI. Set the run c
 ## Provider adapters and provenance
 
 The harness uses one `ModelProvider` adapter contract around a canonical conversation, BankSim tool definitions, model settings and normalized tool calls. The contract does not require every provider to use Chat Completions: an adapter translates to its provider's native request/API and normalizes its response for the common runner. Add a provider by implementing this interface and its own request/response mapping; preserve native reasoning/tool-call data in the transcript where the provider returns it.
+
+`anthropic-messages` calls the native [Anthropic Messages API](https://platform.claude.com/docs/en/api/messages/create). Use `"provider": { "adapter": "anthropic-messages", "model": "claude-sonnet-4-6", "reasoningEffort": "high" }` in the CLI config. Omit effort to use the model default. Studio offers supported efforts per model. The runner caps output at 8,192 tokens per response or the remaining allowance, whichever is smaller. Input, cache reads, cache writes and output count towards token budgets.
 
 `openai-compatible` sends a Chat Completions request to `<baseUrl>/chat/completions`, with `model`, `messages`, `tools`, `tool_choice: "auto"`, and configured `temperature`, `top_p` and `seed` when supplied. The [OpenAI Chat Completions API reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) documents these fields. OpenAI currently marks `seed` and the returned `system_fingerprint` as deprecated; the seed is best effort and does not guarantee identical model decisions. Other compatible endpoints may differ, so check the selected provider's documentation. `providerName` may be set in config when the endpoint host is not an adequate provider label.
 

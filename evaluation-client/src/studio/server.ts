@@ -86,7 +86,7 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
         checkProviderKey(input.apiKeyEnv, adminTokenEnv, base);
         const apiKey = process.env[input.apiKeyEnv];
         if (!apiKey) return json(res, 400, { error: `API-key environment variable ${input.apiKeyEnv} is not set on the Studio server` });
-        const path = base.pathname.replace(/\/+$/, '').replace(/\/(?:responses|chat\/completions)$/, '');
+        const path = base.pathname.replace(/\/+$/, '').replace(/\/(?:responses|messages|chat\/completions)$/, '');
         base.pathname = path.endsWith('/models') ? path : `${path}/models`;
         base.search = '';
         let models: string[];

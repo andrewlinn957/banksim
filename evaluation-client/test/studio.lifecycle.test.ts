@@ -227,3 +227,67 @@ it('excludes early and failed runs from full-horizon and paired endpoint summari
     totalRuns: 2, completedRuns: 2, survivedRuns: 1, earlyFinishes: 1, metrics: { marketCap: { n: 1, mean: 130 } }, pairedVsBaseline: { marketCap: { n: 1, mean: 30 } },
   });
 });
+
+it('preserves native Claude messages, tool results and remaining budget across a Studio restart', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'banksim-native-'));
+  const root = studioRoot(directory);
+  const store = new EvaluationStore(':memory:');
+  const server = await createBankSimServer({ store, adminToken, engineVersion: 'native-v1', logger: false });
+  try {
+    const serverUrl = await server.listen({ host: '127.0.0.1', port: 0 });
+    vi.stubEnv('BANKSIM_LOCAL_API_URL', serverUrl);
+    vi.stubEnv('STUDIO_ADMIN', adminToken);
+    vi.stubEnv('ANTHROPIC_API_KEY', 'synthetic-native-test-key');
+    const studio = new StudioOrchestrator(root, 'STUDIO_ADMIN');
+    const { id } = definition;
+    const native = { adapter: 'anthropic-messages', model: 'claude-sonnet-4-6', reasoningEffort: 'high', label: 'High effort' };
+    saveNewEval(root, parseStudioDefinition({ ...definition, serverUrl, candidates: [native], scenarioId: null, horizonMonths: 1, maxTotalTokens: 8000 }));
+    const originalFetch = globalThis.fetch;
+    const requests: Array<{ system: string; tools: unknown[]; messages: Array<{ role: string; content: unknown }>; max_tokens: number }> = [];
+    vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith(serverUrl + '/')) return originalFetch(input, init);
+      if (url !== 'https://api.anthropic.com/v1/messages') throw new Error('Unexpected external URL');
+      requests.push(JSON.parse(String(init.body)));
+      const index = requests.length;
+      if (index === 3) studio.stop(id);
+      return Response.json({
+        type: 'message', role: 'assistant', id: 'msg_' + index, model: native.model, stop_reason: 'tool_use',
+        content: [{ type: 'thinking', thinking: '', signature: 'opaque-' + index },
+          { type: 'tool_use', id: 'toolu_' + index, name: index < 9 ? 'get_overview' : 'advance_time',
+            input: index < 9 ? {} : { months: 1 } }],
+        usage: { input_tokens: 50, cache_read_input_tokens: 20, cache_creation_input_tokens: 10,
+          output_tokens: 20, output_tokens_details: { thinking_tokens: 8 } },
+      });
+    });
+    await studio.run(id);
+    const paused = loadStoredEval(root, id).manifest.candidates[0]!;
+    expect(paused.result?.terminalReason, paused.error).toBe('interrupted');
+    await new StudioOrchestrator(root, 'STUDIO_ADMIN').run(id, true);
+    const finished = loadStoredEval(root, id).manifest.candidates[0]!;
+    expect(finished.result, finished.error).toMatchObject({
+      terminalReason: 'horizon_reached', modelTurns: 9, toolCalls: 9,
+      evaluationProvenance: { provider: { adapter: 'anthropic-messages' }, reasoningEffort: 'high',
+        contextManagementPolicy: 'anthropic-append-only-v1' },
+      tokenUsage: { inputTokens: 720, outputTokens: 180, reasoningTokens: 72 },
+    });
+    expect(store.listCommands(finished.runId!)).toHaveLength(1);
+    expect(requests).toHaveLength(9);
+    requests.forEach((request, index) => {
+      expect(request).toMatchObject({ system: requests[0]!.system, max_tokens: 8000 - index * 100,
+        output_config: { effort: 'high' }, thinking: { type: 'adaptive' } });
+      expect(request.tools).toEqual(requests[0]!.tools);
+      if (!index) return;
+      const previous = requests[index - 1]!.messages;
+      expect(request.messages.slice(0, previous.length)).toEqual(previous);
+      expect(request.messages[previous.length]).toMatchObject({ role: 'assistant', content: [
+        { type: 'thinking', signature: 'opaque-' + index }, { type: 'tool_use', id: 'toolu_' + index },
+      ] });
+      expect(request.messages.at(-1)).toMatchObject({ role: 'user', content: expect.stringContaining('tokens remaining') });
+    });
+    const transcript = readFileSync(join(finished.outputDirectory!, 'client-run', finished.runId!, 'transcript.jsonl'), 'utf8');
+    expect(transcript).not.toContain('synthetic-native-test-key');
+    const events = transcript.trim().split('\n').map(line => JSON.parse(line));
+    expect(events.filter(event => event.type === 'model_response').map(event => event.requestPayload)).toEqual(requests);
+  } finally { vi.unstubAllGlobals(); await server.close(); store.close(); rmSync(directory, { recursive: true, force: true }); }
+}, 60_000);

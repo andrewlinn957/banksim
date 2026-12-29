@@ -27,6 +27,7 @@ import {
 export const CLIENT_VERSION = '0.2.0';
 const CONTEXT_GAP_NOTICE_VERSION = 'resume-gap-note-v1';
 const PROVIDER_GAP_NOTICE_VERSION = 'provider-gap-v1';
+const ANTHROPIC_CONTEXT_POLICY = 'anthropic-append-only-v1';
 const LEGACY_CONTEXT_POLICY = 'manual-transcript-windowed-tool-results-v1';
 export const CONTEXT_MANAGEMENT_POLICY = 'manual-transcript-windowed-tool-results-v2';
 
@@ -42,7 +43,7 @@ const evaluationProvenance = (loaded: LoadedConfig, provider: ModelProvider): Ev
   provider: structuredClone(provider.info),
   model: loaded.config.provider.model,
   reasoningEffort: loaded.config.provider.reasoningEffort ?? null,
-  contextManagementPolicy: CONTEXT_MANAGEMENT_POLICY,
+  contextManagementPolicy: loaded.config.provider.adapter === 'anthropic-messages' ? ANTHROPIC_CONTEXT_POLICY : CONTEXT_MANAGEMENT_POLICY,
   runBudget: structuredClone(loaded.config.limits),
   tokenBudget: tokenBudgetProvenance(loaded.config.limits),
 });
@@ -133,7 +134,12 @@ export class EvaluationRunner {
     this.api = new BankSimApiClient(loaded.config.serverUrl, loaded.config.runId, loaded.playerToken, 300_000);
     this.files = files;
     this.state = state;
-    this.tools = applyPlayerToolDefinitionOverrides(buildPlayerTools({ ...(loaded.config.enableNotes ? { enableNotes: true } : {}), ...(loaded.config.enableRules ? { enableRules: true } : {}) }), loaded.config.toolDefinitionOverrides);
+    this.tools = state.pinnedTools ?? applyPlayerToolDefinitionOverrides(buildPlayerTools({ ...(loaded.config.enableNotes ? { enableNotes: true } : {}), ...(loaded.config.enableRules ? { enableRules: true } : {}) }), loaded.config.toolDefinitionOverrides);
+    if (loaded.config.provider.adapter === 'anthropic-messages') state.pinnedTools ??= structuredClone(this.tools);
+  }
+
+  private get noticeRole(): 'user' | 'system' {
+    return this.loaded.config.provider.adapter === 'anthropic-messages' ? 'user' : 'system';
   }
 
   static async start(loaded: LoadedConfig, provider: ModelProvider): Promise<EvaluationRunner> {
@@ -374,7 +380,7 @@ export class EvaluationRunner {
       recordGap(this.state, 'provider_response_missing', `Provider request for turn ${this.state.pendingProviderRequest.turnNumber} started but no response was durably recorded; resuming does not assume whether it completed.`);
       appendTranscript(this.files, 'transcript_gap', { ...this.state.transcriptGaps.at(-1)! });
       this.state.messages.push({
-        role: 'system',
+        role: this.noticeRole,
         content: `Resume notice (${PROVIDER_GAP_NOTICE_VERSION}): the previous provider request may have completed, but its response was not saved. No tool call from that missing response was executed by this client. Do not infer what it said; continue from the saved messages and current BankSim information.`,
       });
       const unknownStep = this.state.pendingProviderRequest.simulationStep ?? this.state.simulationStep;
@@ -436,9 +442,14 @@ export class EvaluationRunner {
           continue;
         }
         const outputTokenLimit = providerOutputTokenLimit(tokenBudget.remainingTokens);
-        const requestMessages = prepareMessagesForProvider(this.state.messages, this.state.evaluationProvenance?.contextManagementPolicy);
+        const nativeClaude = this.loaded.config.provider.adapter === 'anthropic-messages';
         const budgetMessage = tokenBudgetMessage(tokenBudget);
-        if (budgetMessage) requestMessages.push(budgetMessage);
+        // Signed thinking blocks depend on the complete, unchanged prefix. Persist
+        // new notices at the end instead of editing older messages on each turn.
+        if (nativeClaude && budgetMessage) this.state.messages.push({ ...budgetMessage, role: 'user' });
+        const requestMessages = nativeClaude ? structuredClone(this.state.messages)
+          : prepareMessagesForProvider(this.state.messages, this.state.evaluationProvenance?.contextManagementPolicy);
+        if (!nativeClaude && budgetMessage) requestMessages.push(budgetMessage);
         turnId = randomUUID();
         const turnNumber = this.state.modelTurns + 1;
         const request: ProviderRequest = {
@@ -494,7 +505,7 @@ export class EvaluationRunner {
         usage: response.usage, latencyMs: response.latencyMs, simulationStep: providerSimulationStep,
       });
       const budgetAfterResponse = tokenBudgetSnapshot(this.loaded.config.limits, this.state.usageRecords, this.state.simulationStep);
-      if (budgetAfterResponse.enforced && reportedTotalTokens(response.usage) === null) {
+      if (budgetAfterResponse.enforced && reportedTotalTokens(response.usage, this.loaded.config.provider.adapter) === null) {
         await this.finish('token_usage_unknown', { tokenBudget: budgetAfterResponse });
         break;
       }
@@ -578,7 +589,7 @@ export class EvaluationRunner {
       recordGap(this.state, 'unmatched_server_revision', `Server revision changed from ${beforeRevision} to ${observedRevision} without a matching local command response. The intervening interaction is not inferred.`);
       appendTranscript(this.files, 'transcript_gap', { ...this.state.transcriptGaps.at(-1)! });
       this.state.messages.push({
-        role: 'system',
+        role: this.noticeRole,
         content: `Resume notice (${CONTEXT_GAP_NOTICE_VERSION}): BankSim is now at revision ${observedRevision}, while the saved transcript ended at revision ${beforeRevision}. The missing interaction is not available in this client transcript. Re-read current player reports and controls before making another decision.`,
       });
     }
@@ -654,7 +665,7 @@ export class EvaluationRunner {
     if (pending.nextToolIndex >= pending.calls.length || this.isTerminalServerStatus()) {
       const advanced = this.state.simulationStep > pending.simulationStepAtStart;
       if (pending.harnessGenerated === 'monthly_token_lockout') {
-        this.state.messages.push({ role: 'system', content: `Harness notice: the monthly token allowance was exhausted at simulation step ${pending.simulationStepAtStart}. The harness attempted one monthly close without a model decision; current step ${this.state.simulationStep}, server status ${this.state.serverStatus}. Re-read current state before making further decisions.` });
+        this.state.messages.push({ role: this.noticeRole, content: `Harness notice: the monthly token allowance was exhausted at simulation step ${pending.simulationStepAtStart}. The harness attempted one monthly close without a model decision; current step ${this.state.simulationStep}, server status ${this.state.serverStatus}. Re-read current state before making further decisions.` });
       } else this.state.messages.push(pending.assistantMessage, ...pending.toolResponses);
       this.state.noProgressTurns = advanced ? 0 : this.state.noProgressTurns + 1;
       appendTranscript(this.files, pending.harnessGenerated ? 'harness_turn_completed' : 'model_turn_completed', {

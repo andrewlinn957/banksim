@@ -192,3 +192,72 @@ test('compares matched trial histories and changes the economic metric', async (
   await expect(page.locator('#economic-chart-content svg')).toHaveAttribute('aria-label','CET1 ratio over simulation months');
   await expect(page.locator('#economic-aggregate')).toContainText('5 (n=2)');
 });
+
+test('uses Claude model capabilities to preview and save a native Messages request', async ({ page }) => {
+  await pageWithApi(page, 'http://127.0.0.1:3000');
+  await expect(page.locator('#connection-status')).toContainText('Connected');
+  await page.route('http://studio.test/api/models', async route => {
+    expect(route.request().postDataJSON()).toEqual({ baseUrl: 'https://api.anthropic.com/v1', apiKeyEnv: 'ANTHROPIC_API_KEY' });
+    await route.fulfill({ json: { models: ['claude-opus-5-6', 'claude-sonnet-4-6', 'claude-haiku-4-5'] } });
+  });
+  await page.locator('#name').fill('Claude effort comparison');
+  await page.locator('#system-instruction').fill('Run the bank.');
+  await page.locator('#briefing-template').fill('The bank opens today.');
+  await page.locator('#prompt').fill('Protect capital.');
+  await page.getByLabel('Objective', { exact: true }).fill('Maintain liquidity.');
+  await page.locator('[data-k=model]').first().fill('gpt-6-luna');
+  await page.locator('#add-claude').click();
+  const claude = page.locator('.candidate').last();
+  const picker = claude.getByLabel('Claude model', { exact: true });
+  const effort = claude.locator('[data-k=reasoningEffort]');
+  await expect(claude.locator('[data-k=adapter]')).toHaveValue('anthropic-messages');
+  await expect(claude.locator('[data-k=temperature]')).toBeDisabled();
+  await expect(effort).toBeDisabled();
+  await picker.selectOption('claude-opus-5-6');
+  await effort.selectOption('xhigh');
+  await page.getByText('Start conditions & run limits', { exact: true }).click();
+  await page.locator('#token-monthly').fill('5000');
+  await page.locator('#view-prompt').click();
+  await page.locator('#payload-candidate').selectOption('1');
+  await page.getByText('Full request payload (JSON)', { exact: true }).click();
+  const preview = JSON.parse(await page.locator('#prompt-preview').innerText());
+  expect(preview).toMatchObject({
+    model: 'claude-opus-5-6', max_tokens: 5000, system: 'Run the bank.', output_config: { effort: 'xhigh' },
+    messages: [
+      { role: 'user', content: 'The bank opens today.' },
+      { role: 'user', content: 'Protect capital.\n\nObjectives:\n1. Maintain liquidity.' },
+      { role: 'user', content: expect.stringContaining('5000 of 5000') },
+    ],
+    tool_choice: { type: 'auto' },
+  });
+  expect(preview.tools).toContainEqual(expect.objectContaining({ name: 'get_overview', input_schema: expect.any(Object) }));
+  expect(preview).not.toHaveProperty('thinking');
+  expect(preview).not.toHaveProperty('reasoning_effort');
+  await page.locator('#close-dialog').click();
+  await picker.selectOption('claude-sonnet-4-6');
+  await expect(effort).toHaveValue('');
+  await expect(effort.locator('option[value=xhigh]')).toHaveCount(0);
+  await effort.selectOption('high');
+  await page.locator('#view-prompt').click();
+  await page.locator('#payload-candidate').selectOption('1');
+  expect(JSON.parse(await page.locator('#prompt-preview').textContent() || '{}')).toMatchObject({
+    thinking: { type: 'adaptive' }, output_config: { effort: 'high' },
+  });
+  await page.locator('#close-dialog').click();
+  await picker.selectOption('claude-haiku-4-5');
+  await expect(effort).toBeDisabled();
+  await picker.selectOption('claude-sonnet-4-6');
+  await claude.getByText('Provider & sampling settings').click();
+  await claude.locator('[data-k=adapter]').selectOption('openai-compatible');
+  await expect(effort).toBeDisabled();
+  await claude.locator('[data-k=adapter]').selectOption('anthropic-messages');
+  await effort.selectOption('high');
+  const saved = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/evals'));
+  await page.locator('#run').click();
+  const definition = parseStudioDefinition((await saved).postDataJSON());
+  expect(definition.candidates[1]).toMatchObject({
+    adapter: 'anthropic-messages', model: 'claude-sonnet-4-6', reasoningEffort: 'high',
+    apiKeyEnv: 'ANTHROPIC_API_KEY', baseUrl: 'https://api.anthropic.com/v1',
+  });
+  expect(definition.candidates[1]?.temperature).toBeUndefined();
+});

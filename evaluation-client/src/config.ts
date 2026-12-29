@@ -1,3 +1,4 @@
+import { ANTHROPIC_BASE_URL, validateAnthropicSettings } from './anthropic-settings.js';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
@@ -59,7 +60,7 @@ export const parseClientConfig = (value: unknown): ClientConfig => {
   const providerRaw = raw.provider as Record<string, unknown> | undefined;
   if (!providerRaw || typeof providerRaw !== 'object' || Array.isArray(providerRaw)) throw new Error('Config field provider must be an object');
   const adapter = providerRaw.adapter;
-  if (adapter !== 'openai-compatible' && adapter !== 'openai-responses' && adapter !== 'mock') throw new Error('provider.adapter must be openai-compatible, openai-responses or mock');
+  if (adapter !== 'openai-compatible' && adapter !== 'openai-responses' && adapter !== 'anthropic-messages' && adapter !== 'mock') throw new Error('provider.adapter must be openai-compatible, openai-responses, anthropic-messages or mock');
   if (adapter === 'openai-responses' && providerRaw.seed !== undefined) throw new Error('The Responses API adapter does not support provider.seed');
   const model = requireText(providerRaw.model, 'provider.model');
   const timeout = requireInteger(providerRaw.requestTimeoutMs, 'provider.requestTimeoutMs', 1000, 600_000, DEFAULT_TIMEOUT_MS);
@@ -72,7 +73,12 @@ export const parseClientConfig = (value: unknown): ClientConfig => {
     ...validateSampling(providerRaw),
   };
   if (providerRaw.providerName !== undefined) provider.providerName = requireText(providerRaw.providerName, 'provider.providerName');
-  if (adapter === 'openai-compatible' || adapter === 'openai-responses') {
+  if (adapter === 'anthropic-messages') {
+    provider.baseUrl = providerRaw.baseUrl === undefined ? ANTHROPIC_BASE_URL : requireText(providerRaw.baseUrl, 'provider.baseUrl');
+    provider.apiKeyEnv = providerRaw.apiKeyEnv === undefined ? 'ANTHROPIC_API_KEY' : requireEnvName(providerRaw.apiKeyEnv, 'provider.apiKeyEnv');
+    validateAnthropicSettings(provider);
+    provider.baseUrl = ANTHROPIC_BASE_URL;
+  } else if (adapter === 'openai-compatible' || adapter === 'openai-responses') {
     provider.baseUrl = validateHttpUrl(requireText(providerRaw.baseUrl, 'provider.baseUrl'), 'provider.baseUrl');
     if (providerRaw.apiKeyEnv !== undefined) provider.apiKeyEnv = requireEnvName(providerRaw.apiKeyEnv, 'provider.apiKeyEnv');
   }
@@ -126,6 +132,11 @@ export const loadClientConfig = (path: string, env: NodeJS.ProcessEnv = process.
   let modelApiKey: string | undefined;
   if (config.provider.adapter !== 'mock' && config.provider.apiKeyEnv) {
     modelApiKey = env[config.provider.apiKeyEnv];
+    if ((config.provider.apiKeyEnv.toUpperCase() === 'ANTHROPIC_API_KEY' ||
+        (modelApiKey && modelApiKey === env.ANTHROPIC_API_KEY)) &&
+        new URL(config.provider.baseUrl!).origin !== 'https://api.anthropic.com') {
+      throw new Error('The Anthropic API key can only be used with https://api.anthropic.com');
+    }
     if (!modelApiKey && options.requireModelApiKey !== false) throw new Error(`Model API key environment variable ${config.provider.apiKeyEnv} is not set`);
   }
   const promptBytes = readFileSync(promptPath);
