@@ -11,6 +11,7 @@ import { estimateUsageCost } from './pricing.js';
 import { tokenBudgetSnapshot } from '../token-budget.js';
 import { candidateForTrial, seedForTrial } from './trials.js';
 import { economicMetricsFromExport } from './economics.js';
+import { replaceEconomicMetrics } from './economic-store.js';
 import { PassiveBaselineRunner } from './passive.js';
 import type { StudioEconomicPoint } from './types.js';
 import type { StudioCandidateState, StudioProgressSample } from './types.js';
@@ -381,13 +382,21 @@ export class StudioOrchestrator {
           tokenUsage: usage,
           ...(budget?.enforced ? { tokenBudget: budget } : {}),
           scenarioScore,
-          economicMetrics,
           baseline: Boolean(item.baseline),
           trialIndex: item.trialIndex ?? 0,
           seed: seedForTrial(definition, item),
           usage,
         };
         item.status = completed(state.terminalReason) ? 'completed' : 'failed';
+        if (economicMetrics.length) {
+          try {
+            replaceEconomicMetrics(this.root, definition, item, economicMetrics);
+            item.result.economicMetricsStored = true;
+          } catch {
+            // The raw export was written first. Persistence can retry the import.
+            warnings.push('Economic metrics could not be saved to SQLite');
+          }
+        }
         if (item.status === 'failed') item.error = `Run stopped: ${state.terminalReason ?? 'unknown reason'}`;
         if (item.telemetry) {
           item.telemetry.phase = item.status === 'completed' ? 'Completed' : 'Stopped';

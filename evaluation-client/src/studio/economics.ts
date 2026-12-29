@@ -60,12 +60,16 @@ const stats = (points: number[]): StudioMetricStats | undefined => {
 const terminalReason = (item: StudioCandidateState): unknown => item.result?.terminalReason;
 const fullHorizon = (item: StudioCandidateState, horizon: number): boolean =>
   item.status === 'completed' && terminalReason(item) === 'horizon_reached' && Number(item.result?.simulationStep) >= horizon;
-const endpoint = (item: StudioCandidateState, horizon: number): StudioEconomicPoint | undefined =>
-  Array.isArray(item.result?.economicMetrics)
-    ? (item.result.economicMetrics as StudioEconomicPoint[]).find(point => point.step === horizon)
-    : undefined;
-
-export const aggregateTrials = (definition: StudioDefinition, items: StudioCandidateState[]): StudioAggregate[] => {
+export const aggregateTrials = (
+  definition: StudioDefinition,
+  items: StudioCandidateState[],
+  series: ReadonlyMap<string, StudioEconomicPoint[]>,
+): StudioAggregate[] => {
+  const endpoints = new Map<string, StudioEconomicPoint>();
+  for (const [candidateId, points] of series) {
+    const point = points.find(point => point.step === definition.horizonMonths);
+    if (point) endpoints.set(candidateId, point);
+  }
   const groups = new Map<string, StudioCandidateState[]>();
   const baselineEndpoints = new Map<number, StudioEconomicPoint>();
   for (const item of items) {
@@ -76,7 +80,7 @@ export const aggregateTrials = (definition: StudioDefinition, items: StudioCandi
     group.push(item);
     groups.set(model.id, group);
     if (item.baseline && fullHorizon(item, definition.horizonMonths)) {
-      const point = endpoint(item, definition.horizonMonths);
+      const point = endpoints.get(item.candidateId);
       if (point) baselineEndpoints.set(seedForTrial(definition, item), point);
     }
   }
@@ -93,7 +97,7 @@ export const aggregateTrials = (definition: StudioDefinition, items: StudioCandi
       const samples: number[] = [];
       const paired: number[] = [];
       for (const item of survived) {
-        const value = finite(endpoint(item, definition.horizonMonths)?.[key]);
+        const value = finite(endpoints.get(item.candidateId)?.[key]);
         if (value === null) continue;
         samples.push(value);
         const baselineValue = finite(baselineEndpoints.get(seedForTrial(definition, item))?.[key]);

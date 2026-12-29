@@ -106,3 +106,23 @@ VS Code task and launch examples are in `evaluation-client/examples/.vscode/`. T
 Set the admin token in the process environment (`BANKSIM_ADMIN_TOKEN` by default) before launching. Candidate rows name provider-key environment variables; the keys themselves are never entered in the page or persisted. Definitions and outputs are private to the account running the Studio. By default the service binds to `127.0.0.1`, uses a per-launch browser session token, and validates origins for state-changing requests. A trusted operator can configure a path prefix and exact browser origin to place it behind a private reverse proxy; this moves Eval data and secrets to that host. Use HTTPS for any non-loopback BankSim or provider endpoint. Docker and Playwright are not runtime dependencies.
 
 The Studio uses `GET /admin/v1/runtime` to discover the served `engineVersion` and configured horizon limit before it creates runs. This endpoint is administrator-authenticated and returns only runtime identifiers/limits and scenario catalogue hashes. The model-turn, tool-call and consecutive non-advancing-turn limits are set per Eval; the last defaults to 12 and can be raised to 1,000 for models that need more read-only exploration. The Studio is an experiment workbench, not an outcome definition: it produces no universal score or ranking.
+
+### Economic metrics database
+
+Studio stores monthly economic observations in `<data-directory>/evals/metrics.sqlite` (default `~/.banksim-eval/evals/metrics.sqlite`), in the `economic_metrics` table. This is a local analytics database, separate from the authoritative simulation database. It uses Node's built-in SQLite support and requires no separate database service or dependency.
+
+Each row identifies the Eval, run, model candidate, model, trial, simulation seed, baseline flag, scenario, horizon, run status, terminal reason, simulation step and calendar month. The 15 metrics are nullable numeric columns. Step zero is the opening balance sheet; opening-period monthly income and dividends are null. Money fields are in £m except share price (£ per share); ratios are percentages, and CET1 headroom is in percentage points.
+
+Studio imports histories from the saved player export after each trial finishes or pauses and atomically replaces the run's stored series on resume. The chart and matched-trial statistics read SQLite; the full player export and transcript remain available for audit. On upgrade existing Eval histories are imported from legacy manifest series or saved exports when available. Back up the entire data directory (including SQLite and artifacts) while Studio is stopped before upgrading or moving it.
+
+For example, with the optional SQLite command line utility:
+
+```sh
+sqlite3 ~/.banksim-eval/evals/metrics.sqlite \
+  "SELECT model, COUNT(*) AS runs, AVG(cumulative_profit) AS mean_profit_gbp_m
+   FROM economic_metrics
+   WHERE step = horizon_months AND terminal_reason = 'horizon_reached' AND baseline = 0
+   GROUP BY model;"
+```
+
+Include experiment filters such as `eval_id`, `scenario_id`, and `horizon_months` to compare like with like. Older exports may lack individual metrics, which remain null. Deleting an individual trial from Studio also removes its economic rows.

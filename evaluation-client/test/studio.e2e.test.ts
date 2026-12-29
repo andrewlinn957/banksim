@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -134,6 +135,11 @@ describe('Local Eval Studio end-to-end', () => {
       expect(candidate.status).toBe('completed');
       expect(candidate.runId).toBeTruthy();
       expect(candidate.result?.terminalReason).toBe('model_finished');
+      expect(candidate.result?.economicMetricsStored).toBe(true);
+      expect(candidate.result?.economicMetrics).toMatchObject([
+        { step: 0, marketCap: expect.any(Number) },
+        { step: 1, marketCap: expect.any(Number) },
+      ]);
       expect(candidate.result?.scenarioScore).toBeTypeOf('number');
       expect(candidate.result?.evaluationProvenance).toMatchObject({
         provider: { name: 'BankSim deterministic mock', api: 'deterministic-script', adapter: 'mock', adapterVersion: '1.0.0' },
@@ -144,6 +150,18 @@ describe('Local Eval Studio end-to-end', () => {
       const clientState = JSON.parse(readFileSync(join(candidate.outputDirectory!, 'client-run', candidate.runId!, 'client-state.json'), 'utf8')) as { config: { limits: { maxNoProgressTurns: number } } };
       expect(clientState.config.limits.maxNoProgressTurns).toBe(24);
     }
+    const evalRoot = join(dataDirectory, 'evals');
+    expect(readFileSync(join(evalRoot, saved.id, 'manifest.json'), 'utf8')).not.toContain('"economicMetrics":');
+    const metricsDb = new DatabaseSync(join(evalRoot, 'metrics.sqlite'), { readOnly: true });
+    try {
+      const groups = metricsDb.prepare(`
+        SELECT model, seed, COUNT(*) AS months, MAX(step) AS last_step, terminal_reason
+        FROM economic_metrics GROUP BY model, seed, terminal_reason ORDER BY model
+      `).all();
+      expect(groups).toEqual(definition.candidates.map(candidate => ({
+        model: candidate.model, seed: 7123, months: 2, last_step: 1, terminal_reason: 'model_finished',
+      })));
+    } finally { metricsDb.close(); }
     expect(new Set(finished.manifest.candidates.map((candidate) => candidate.runId)).size).toBe(2);
     const manifests = finished.manifest.candidates.map((candidate) => store.getRun(candidate.runId!)!.manifest);
     expect(manifests.map((manifest) => ({
