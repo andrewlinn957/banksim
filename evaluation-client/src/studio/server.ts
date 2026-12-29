@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { discoverProviderModels, ModelCatalogueError } from './model-catalogue.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -88,17 +89,11 @@ export const startStudio = async (args: { port?: number; dataDirectory?: string;
         const path = base.pathname.replace(/\/+$/, '').replace(/\/(?:responses|chat\/completions)$/, '');
         base.pathname = path.endsWith('/models') ? path : `${path}/models`;
         base.search = '';
-        let response: Response;
-        try {
-          response = await fetch(base, { headers: { accept: 'application/json', authorization: `Bearer ${apiKey}` }, redirect: 'error', signal: AbortSignal.timeout(20_000) });
-        } catch {
-          return json(res, 502, { error: 'Could not reach the provider model catalogue' });
+        let models: string[];
+        try { models = await discoverProviderModels(base, apiKey); }
+        catch (error) {
+          return json(res, 502, { error: error instanceof ModelCatalogueError ? error.message : 'Could not reach the provider model catalogue' });
         }
-        if (!response.ok) return json(res, 502, { error: `Provider model catalogue returned HTTP ${response.status}` });
-        let payload: unknown;
-        try { payload = await response.json(); } catch { return json(res, 502, { error: 'Provider model catalogue returned invalid JSON' }); }
-        const items = payload && typeof payload === 'object' && Array.isArray((payload as { data?: unknown }).data) ? (payload as { data: unknown[] }).data : [];
-        const models = [...new Set(items.flatMap((item) => item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string' && (item as { id: string }).id.trim() ? [(item as { id: string }).id] : []))].sort();
         return json(res, 200, { models });
       }
       if (req.method === 'POST' && url.pathname === '/api/evals') {
