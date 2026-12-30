@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseClientConfig } from '../src/config.js';
 import { parseStudioDefinition } from '../src/studio/definition.js';
 import { createProvider } from '../src/providers.js';
+import { buildPlayerTools } from '../src/tools.js';
 import type { ProviderRequest } from '../src/types.js';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -52,6 +53,36 @@ describe('Anthropic Messages', () => {
       expect(() => studio([{ ...high, ...invalid }])).toThrow(/Anthropic/);
       expect(() => cli({ ...high, ...invalid })).toThrow(/Anthropic/);
     }
+  });
+
+  it('sends Claude-compatible tool roots without rewriting nested choices or pinned tools', async () => {
+    const tools = buildPlayerTools({ enableNotes: true, enableRules: true });
+    const saved = structuredClone(tools);
+    const fetcher = vi.fn(async (_url: string, _init: RequestInit) => reply('end_turn', [{ type: 'text', text: 'Done.' }]));
+    vi.stubGlobal('fetch', fetcher);
+    await provider().complete({ ...request, tools });
+    const { tools: sent } = JSON.parse(String(fetcher.mock.calls[0]![1].body));
+    expect(sent.map((tool: { name: string }) => tool.name)).toEqual(tools.map(tool => tool.function.name));
+    for (const { name, input_schema } of sent) {
+      for (const keyword of ['anyOf', 'oneOf', 'allOf']) expect(input_schema, name).not.toHaveProperty(keyword);
+      if (name === 'update_decisions') {
+        const original = saved.find(tool => tool.function.name === name)!.function.parameters;
+        expect(input_schema).toEqual({
+          type: 'object', properties: original.properties, additionalProperties: false, minProperties: 1,
+        });
+      }
+    }
+    expect(tools).toEqual(saved);
+  });
+
+  it('rejects incompatible custom root unions before sending a request', async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    const tools = buildPlayerTools();
+    const update = tools.find(tool => tool.function.name === 'update_decisions')!.function;
+    update.parameters.anyOf = [{ required: ['drafts'] }];
+    await expect(provider().complete({ ...request, tools })).rejects.toThrow(/top-level anyOf.*update_decisions/);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('round-trips native signed blocks and parallel tool results in order across a saved session', async () => {
