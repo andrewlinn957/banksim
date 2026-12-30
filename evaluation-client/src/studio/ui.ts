@@ -1,4 +1,4 @@
-import { anthropicCapabilities, anthropicRequestSettings } from '../anthropic-settings.js';
+import { anthropicCapabilities, anthropicRequestSettings, anthropicTool } from '../anthropic-settings.js';
 import { buildPlayerTools } from '../tools.js';
 import { tokenBudgetMessage, providerOutputTokenLimit } from '../token-budget.js';
 import { DEFAULT_OPENING_BRIEFING_TEMPLATE, PLAYER_PROTOCOL_INSTRUCTIONS } from '../protocol.js';
@@ -62,6 +62,7 @@ function updateTrialEstimate(){const count=Number($('trial-count').value),models
 
 const anthropicCapabilities=${anthropicCapabilities.toString()};
 const anthropicRequestSettings=${anthropicRequestSettings.toString()};
+const anthropicTool=${anthropicTool.toString()};
 const makeBudgetMessage=${tokenBudgetMessage.toString()};
 const outputTokenLimit=${providerOutputTokenLimit.toString()};
 function previewBudget(){const maxTotalTokens=$('token-total').value?Number($('token-total').value):null,maxMonthlyTokens=$('token-monthly').value?Number($('token-monthly').value):null;return {enforced:maxTotalTokens!==null||maxMonthlyTokens!==null,maxTotalTokens,maxMonthlyTokens,remainingTotalTokens:maxTotalTokens,remainingMonthlyTokens:maxMonthlyTokens,remainingTokens:maxTotalTokens===null?maxMonthlyTokens:maxMonthlyTokens===null?maxTotalTokens:Math.min(maxTotalTokens,maxMonthlyTokens)}}
@@ -94,7 +95,7 @@ if(isClaude){
     model, ...(messages[0].content.trim()?{system:messages[0].content}:{}), messages:messages.slice(1).filter(m=>m.content.trim()),
     ...anthropicRequestSettings(model,candidate.reasoningEffort,outputLimit),
     ...(tools.length?{
-      tools:tools.map(t=>({name:t.name,description:t.description,input_schema:t.parameters})),
+      tools:tools.map(anthropicTool),
       tool_choice:{type:'auto'}
     }:{})
   };
@@ -330,7 +331,7 @@ async function runExisting(id,resume){
   catch(e){notice(e.message)}
   finally{if(button)button.disabled=false}
 }
-$('add-objective').onclick=()=>addObjective();$('add-candidate').onclick=()=>addCandidate();$('add-claude').onclick=()=>addCandidate(claudeDefaults);$('view-prompt').onclick=()=>showPrompt();$('payload-candidate').onchange=renderPromptPayload;$('close-dialog').onclick=()=>$('prompt-dialog').close();$('insert-tool-example').onclick=()=>$('tool-overrides').value=JSON.stringify({get_overview:{description:'Explain the bank overview before making decisions.'},get_player_export:{enabled:false}},null,2);$('run').onclick=async()=>{if($('run').disabled)return;$('run').disabled=true;try{
+$('add-objective').onclick=()=>addObjective();$('add-candidate').onclick=()=>addCandidate();$('add-claude').onclick=()=>addCandidate(claudeDefaults);$('view-prompt').onclick=()=>showPrompt();$('payload-candidate').onchange=()=>{try{renderPromptPayload()}catch(error){$('prompt-preview').textContent=error.message}};$('close-dialog').onclick=()=>$('prompt-dialog').close();$('insert-tool-example').onclick=()=>$('tool-overrides').value=JSON.stringify({get_overview:{description:'Explain the bank overview before making decisions.'},get_player_export:{enabled:false}},null,2);$('run').onclick=async()=>{if($('run').disabled)return;$('run').disabled=true;try{
   if(!$('serverUrl').value.trim())throw Error('Enter the BankSim API URL.');
   if(scenarioLoadingUrl)throw Error('Wait for BankSim to connect before starting the Eval.');
   if(!scenarioLoadedUrl)await scenarios();

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ANTHROPIC_BASE_URL, anthropicEndpoint, anthropicRequestSettings, validateAnthropicSettings } from './anthropic-settings.js';
+import { ANTHROPIC_BASE_URL, anthropicEndpoint, anthropicRequestSettings, anthropicTool, validateAnthropicSettings } from './anthropic-settings.js';
 import type { ChatMessage, ModelProvider, ProviderAdapterInfo, ProviderRequest, ProviderResponse, ToolCall } from './types.js';
 
 export class ProviderError extends Error {
@@ -381,9 +381,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
     if (!this.apiKey?.trim()) throw new ProviderError('Anthropic Messages requires an API key');
     const { sampling, model } = request;
     validateAnthropicSettings({ ...sampling, model });
-    const tools = request.tools.map(({ function: fn }) => ({
-      name: fn.name, description: fn.description, input_schema: fn.parameters,
-    }));
+    const tools = request.tools.map(tool => anthropicTool(tool.function));
     const payload = {
       model, ...anthropicRequestSettings(model, sampling.reasoningEffort, sampling.maxOutputTokens),
       ...anthropicInput(request.messages),

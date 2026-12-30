@@ -231,6 +231,9 @@ test('uses Claude model capabilities to preview and save a native Messages reque
     tool_choice: { type: 'auto' },
   });
   expect(preview.tools).toContainEqual(expect.objectContaining({ name: 'get_overview', input_schema: expect.any(Object) }));
+  const update = preview.tools.find((tool: { name: string }) => tool.name === 'update_decisions');
+  expect(update.input_schema).not.toHaveProperty('anyOf');
+  expect(update.input_schema).toMatchObject({ minProperties: 1, additionalProperties: false });
   expect(preview).not.toHaveProperty('thinking');
   expect(preview).not.toHaveProperty('reasoning_effort');
   await page.locator('#close-dialog').click();

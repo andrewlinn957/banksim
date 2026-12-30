@@ -1,4 +1,4 @@
-import type { SamplingSettings } from './types.js';
+import type { FunctionToolDefinition, SamplingSettings } from './types.js';
 
 export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com/v1';
 
@@ -11,7 +11,7 @@ export function anthropicEndpoint(baseUrl: string): string {
   return ANTHROPIC_BASE_URL + '/messages';
 }
 
-// Keep these two functions browser-safe. Studio embeds the same implementation
+// Keep these functions browser-safe. Studio embeds the same implementation
 // in the prompt preview as the adapter uses to construct its request.
 export function anthropicCapabilities(model: string): {
   efforts: string[]; thinking: 'always' | 'adaptive' | 'manual' | 'none';
@@ -43,6 +43,22 @@ export function anthropicRequestSettings(model: string, effort: SamplingSettings
     ...(effort && capabilities.thinking === 'adaptive' ? { thinking: { type: 'adaptive' } } : {}),
     ...(effort ? { output_config: { effort } } : {}),
   };
+}
+
+export function anthropicTool({ name, description, parameters }: FunctionToolDefinition['function']) {
+  let schema = parameters;
+  // Claude disallows root unions. For this closed two-field object, requiring
+  // any field means exactly controls, drafts, or both. Preserve custom schemas.
+  if (name === 'update_decisions' && parameters.type === 'object' && parameters.additionalProperties === false &&
+      Object.keys(parameters).length === 4 &&
+      JSON.stringify(Object.keys(parameters.properties ?? {}).sort()) === '["controls","drafts"]' &&
+      JSON.stringify(parameters.anyOf) === '[{"required":["controls"]},{"required":["drafts"]}]') {
+    schema = { type: 'object', properties: parameters.properties, additionalProperties: false, minProperties: 1 };
+  }
+  for (const keyword of ['anyOf', 'oneOf', 'allOf']) {
+    if (Object.hasOwn(schema, keyword)) throw new Error('Anthropic Messages does not support top-level ' + keyword + ' in the ' + name + ' tool schema');
+  }
+  return { name, description, input_schema: schema };
 }
 
 export function validateAnthropicSettings(provider: {
